@@ -10,7 +10,7 @@ const accounts=()=>Array.isArray(S.paymentAccounts)?S.paymentAccounts:[];
 const account=id=>accounts().find(a=>a.id===id);
 const name=id=>account(id)?.name||"原支付渠道";
 function effect(t,id){
-  if(!id)return 0;
+  if(!id||t.shortInternalTransferId)return 0;
   if(t.type==="wallet_transfer")return (t.toAccountId===id?round(t.amount):0)-(t.fromAccountId===id?round(t.amount):0);
   if(t.type==="wallet_adjustment")return t.walletAccountId===id?round(t.delta):0;
   // Locked savings accounts are a distinct physical holding. Each transfer
@@ -36,9 +36,19 @@ function effect(t,id){
 // same provider. The public balance excludes them for ALL screens and checks.
 function grossBalanceAt(id,asOf){
   const a=account(id);
-  return a?round(round(a.openingBalance)+(S.tx||[])
-    .filter(t=>!asOf||!t.date||t.date<=asOf)
-    .reduce((n,t)=>n+effect(t,id),0)):0;
+  if(!a)return 0;
+  const rows=(S.tx||[]).filter(t=>!asOf||!t.date||t.date<=asOf);
+  // A verified calibration is an absolute checkpoint, not another income.
+  // A same-day row appended after it remains a real subsequent movement.
+  let anchor=null,anchorIndex=-1;
+  rows.forEach((t,j)=>{
+    if(t.type==="wallet_adjustment"&&t.walletAccountId===id&&Number.isFinite(t.walletGrossCheckpoint)&&(!anchor||String(t.date)>=String(anchor.date))){
+      anchor=t;anchorIndex=j;
+    }
+  });
+  if(anchor)return round(anchor.walletGrossCheckpoint+rows.reduce((n,t,j)=>
+    n+((t.date>anchor.date||t.date===anchor.date&&j>anchorIndex)?effect(t,id):0),0));
+  return round(round(a.openingBalance)+rows.reduce((n,t)=>n+effect(t,id),0));
 }
 function reservedAt(id,asOf){
   if(typeof window.projectSavingsReservedByWallet!=="function")return 0;
@@ -309,8 +319,8 @@ function saveAccount(){
     const a=account(id);if(!a)return msg("渠道已不存在");
     const delta=round(target-balance(id));
     a.name=title;
-    if(Math.abs(delta)>=0.005)S.tx.push({id:"wa"+Date.now(),date:td(),type:"wallet_adjustment",
-      walletAccountId:id,delta,targetBalance:target,walletBalanceBasis:"available",note:$("wallet_accountNote").value.trim()});
+    S.tx.push({id:"wa"+Date.now(),date:td(),type:"wallet_adjustment",
+      walletAccountId:id,delta,targetBalance:target,walletBalanceBasis:"available",walletGrossCheckpoint:round(target+reservedAt(id,td())),note:$("wallet_accountNote").value.trim()});
   }else S.paymentAccounts.push({id:"wallet_"+Date.now(),name:title,openingBalance:target});
   save();closeSheet("walletAccountSheet");renderAll();msg("渠道余额已更新");
 }
