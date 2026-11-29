@@ -3568,9 +3568,11 @@ details[open]>summary .savingsFoldChevron::before,
     <div><label for="shortTransferAction">记录类型</label><select id="shortTransferAction">
       <option value="out">取回储蓄余额</option>
       <option value="in">从普通储蓄转入</option>
+      <option value="move">转至其他锁定储蓄账户</option>
       <option value="interest">实际到账收益</option><option value="spend">动用储蓄消费</option>
     </select></div>
     <div id="shortTransferWalletRow"><label for="shortTransferWallet" id="shortTransferWalletLabel">资金来源账户</label><select id="shortTransferWallet"></select></div>
+    <div id="shortTransferDestinationRow" style="display:none"><label for="shortTransferDestination">转入储蓄账户</label><select id="shortTransferDestination"></select></div>
     <div><label for="shortTransferAmount">金额</label><input id="shortTransferAmount" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00"></div>
     <div><label for="shortTransferDate">实际日期</label><input id="shortTransferDate" type="date"></div>
     <div><label for="shortTransferNote">用途备注</label><input id="shortTransferNote" maxlength="80" placeholder="可选"></div>
@@ -3616,7 +3618,7 @@ details[open]>summary .savingsFoldChevron::before,
 </div></div>
 <div class="toast" id="toast"></div>
 
-<script src="./wallet-accounts.js?v=10-161"></script>
+<script src="./wallet-accounts.js?v=10-164"></script>
 <script>
 const KEY="safespend_cashflow_v73";
 const OLD_KEYS=["safespend_cashflow_v72","safespend_cashflow_v71","safespend_cashflow_v70","safespend_cashflow_v69","safespend_cashflow_v68","safespend_cashflow_v67","safespend_cashflow_v66","safespend_cashflow_v65","safespend_cashflow_v64","safespend_cashflow_v63","safespend_cashflow_v62","safespend_cashflow_v61","safespend_cashflow_v60","safespend_cashflow_v59","safespend_cashflow_v58","safespend_cashflow_v57","safespend_cashflow_v56","safespend_cashflow_v55","safespend_cashflow_v54","safespend_cashflow_v53","safespend_cashflow_v52","safespend_cashflow_v51","safespend_cashflow_v50","safespend_cashflow_v49","safespend_cashflow_v48","safespend_cashflow_v47","safespend_cashflow_v46","safespend_cashflow_v45","safespend_cashflow_v44","safespend_cashflow_v43","safespend_cashflow_v42","safespend_cashflow_v41","safespend_cashflow_v40","safespend_cashflow_v39","safespend_cashflow_v38","safespend_cashflow_v37","safespend_cashflow_v36","safespend_cashflow_v35","safespend_cashflow_v34","safespend_cashflow_v33","safespend_cashflow_v32","safespend_cashflow_v31","safespend_cashflow_v30","safespend_cashflow_v29","safespend_cashflow_v28","safespend_cashflow_v27","safespend_cashflow_v26","safespend_cashflow_v25","safespend_cashflow_v24","safespend_cashflow_v23","safespend_cashflow_v22","safespend_cashflow_v21","safespend_cashflow_v20","safespend_cashflow_v19","safespend_cashflow_v18","safespend_cashflow_v17","safespend_cashflow_v16","safespend_cashflow_v15","safespend_cashflow_v14","safespend_cashflow_v13","safespend_cashflow_v12","safespend_cashflow_v11","safespend_cashflow_v10","safespend_cashflow_v9","safespend_cashflow_v8","safespend_cashflow_v7","safespend_cashflow_v6","safespend_cashflow_v5","safespend_cashflow_v4","safespend_cashflow_v3","laiya_cashflow_pwa_v2"];
@@ -4779,6 +4781,7 @@ function accounting(asOf=td()){
       return;
     }
     if(t.type==="short_transfer"){
+      if(t.shortInternalTransferId){effects[t.id]={internalShortTransfer:true};return;}
       const amount=Math.max(0,N(t.amount));
       const pocketPart=t.direction==="in"?Math.min(amount,Math.max(0,N(t.pocketPortion))):0;
       // Historical external assets were already owned, but were not in this
@@ -7044,6 +7047,7 @@ function render(){
   // Recalculate historical settlements before presenting budgets and wallets.
   // Persist corrected ownership even when no new auto-settlement was added.
   const reconcile=()=>{
+    reconcileLegacyShortTransfers();
     const settlementsUpdated=syncLivingSettlementTotals();
     const autoSettledCount=autoSettlePastLivingDays();
     if(window.safeSpendInitializing&&(settlementsUpdated||autoSettledCount>0)){
@@ -7882,7 +7886,7 @@ function transactionEditable(t){
     return !aa?.resolution;
   }
   // References to deleted short accounts are historical-only.
-  if(deletedShortAccountId(t.shortAccountId))return false;
+  if(deletedShortAccountId(t.shortAccountId)||t.shortInternalTransferId)return false;
 
   if(t.type==="expense"){
     // 支出流水统一可编辑。固定账单快捷核销使用专门的固定账单编辑表单，
@@ -10896,8 +10900,62 @@ function shortWalletTransferSourcePart(t){
   const amount=Math.max(0,N(t.amount));
   return Math.max(0,amount-Math.max(0,N(t.pocketPortion))-Math.max(0,N(t.externalPortion)));
 }
+// Debit explicit ordinary-savings spending from its actual holding channel.
+function applySavingExpenseWalletAllocation(t,reverse=false){
+  if(!t||t.type!=="expense")return;
+  const shares=S.settings.ordinaryWalletShares||(S.settings.ordinaryWalletShares={});
+  if(reverse){
+    if(t.savingExpenseWalletId)shares[t.savingExpenseWalletId]=Math.round((Math.max(0,N(shares[t.savingExpenseWalletId]))+Math.max(0,N(t.savingExpenseWalletDebit)))*100)/100;
+    return;
+  }
+  t.savingExpenseWalletId="";
+  t.savingExpenseWalletDebit=0;
+  t.savingExpenseWalletChecked=true;
+  const id=t.walletAccountId;
+  if(t.bucket!=="saving"||!Wallets.account(id))return;
+  const debit=Math.min(Math.max(0,N(shares[id])),Math.max(0,N(t.amount)));
+  shares[id]=Math.round((Math.max(0,N(shares[id]))-debit)*100)/100;
+  t.savingExpenseWalletId=id;
+  t.savingExpenseWalletDebit=debit;
+}
+// Conservatively repair unambiguous legacy pairs. Never infer an unspecified
+// channel or manufacture a missing expense. Original metadata remains local.
+function reconcileLegacyShortTransfers(){
+  const rows=S.tx||[];
+  const shares=S.settings.ordinaryWalletShares||(S.settings.ordinaryWalletShares={});
+  const names=new Map((S.shortAccounts||[]).map(a=>[a.id,a.name]));
+  let changed=false;
+  const equal=(a,b)=>Math.round(N(a)*100)===Math.round(N(b)*100);
+  for(const inbound of rows){
+    if(inbound.type!=="short_transfer"||inbound.direction!=="in"||inbound.shortInternalTransferId||inbound.walletFromAccountId||N(inbound.pocketPortion)>0||N(inbound.externalPortion)>0)continue;
+    const candidates=rows.filter(out=>out.type==="short_transfer"&&out.direction==="out"&&!out.shortInternalTransferId&&out.walletToAccountId&&out.shortAccountId!==inbound.shortAccountId&&out.date===inbound.date&&equal(out.amount,inbound.amount)&&txStamp(out)<txStamp(inbound)&&names.get(out.shortAccountId)&&String(inbound.note||"").trim()==="从"+names.get(out.shortAccountId)+"转过来的");
+    if(candidates.length!==1)continue;
+    const out=candidates[0];
+    const reverseCandidates=rows.filter(other=>other.type==="short_transfer"&&other.direction==="in"&&!other.shortInternalTransferId&&!other.walletFromAccountId&&other.date===out.date&&equal(other.amount,out.amount)&&String(other.note||"").trim()==="从"+names.get(out.shortAccountId)+"转过来的");
+    if(reverseCandidates.length!==1)continue;
+    const id=out.walletOrdinaryShareAccountId||out.walletToAccountId;
+    const delta=Math.max(0,N(out.walletOrdinaryShareDelta));
+    if(id&&equal(shares[id],delta))shares[id]=0;
+    const pair="legacy_"+out.id;
+    out.legacyShortWallet={walletToAccountId:out.walletToAccountId,walletOrdinaryShareAccountId:out.walletOrdinaryShareAccountId||"",walletOrdinaryShareDelta:delta};
+    delete out.walletToAccountId;
+    out.walletOrdinaryShareAccountId="";
+    out.walletOrdinaryShareDelta=0;
+    out.shortInternalTransferId=pair;
+    inbound.shortInternalTransferId=pair;
+    changed=true;
+  }
+  // A same-day, same-channel, exact amount withdrawal immediately followed
+  // by a savings expense can leave a stale stored allocation in old builds.
+  for(let j=1;j<rows.length;j++){
+    const t=rows[j],out=rows[j-1];
+    if(t.type!=="expense"||t.bucket!=="saving"||t.savingExpenseWalletChecked||out.type!=="short_transfer"||out.direction!=="out"||out.shortInternalTransferId||t.date!==out.date||!t.walletAccountId||t.walletAccountId!==out.walletToAccountId||!equal(t.amount,out.amount)||!equal(shares[t.walletAccountId],out.walletOrdinaryShareDelta)||!equal(out.walletOrdinaryShareDelta,t.amount))continue;
+    applySavingExpenseWalletAllocation(t);changed=true;
+  }
+  if(changed)save();
+}
 function applyShortWalletAllocation(t,reverse=false){
-  if(t?.type!=="short_transfer")return;
+  if(t?.type!=="short_transfer"||t.shortInternalTransferId)return;
   const shares=S.settings.ordinaryWalletShares||(S.settings.ordinaryWalletShares={});
   if(reverse){
     const oldId=t.walletOrdinaryShareAccountId||"";
@@ -10941,13 +10999,18 @@ function updateShortTransferHintRead(){
   const date=shortTransferDate.value||td();
   const balance=shortAccountBalance(shortTransferAccount.value,date),action=shortTransferAction.value;
   const hasChannel=action==="in"||action==="out";
+  const dest=document.getElementById("shortTransferDestination");
+  const priorDest=dest.value;
+  document.getElementById("shortTransferDestinationRow").style.display=action==="move"?"block":"none";
+  dest.innerHTML=activeShortAccounts().filter(a=>a.id!==shortTransferAccount.value).map(a=>`<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("");
+  if([...dest.options].some(o=>o.value===priorDest))dest.value=priorDest;
   shortTransferWalletRow.style.display=hasChannel?"block":"none";
   shortTransferWalletLabel.textContent=action==="in"?"实际转出账户":"实际转回账户";
   const selected=shortTransferWallet.value;
   shortTransferWallet.innerHTML=shortWalletAccountOptions(selected,date);
   const wallet=Wallets.account(shortTransferWallet.value);
   const walletLabel=wallet?`，${wallet.name} 当前 ${M(Wallets.balanceAt(wallet.id,date))}`:"";
-  const note=action==="in"?"普通储蓄转入锁定账户，资金渠道同步扣减":action==="out"?"锁定账户资金转回普通储蓄，到账渠道同步增加":action==="interest"?"仅登记到账收益":"属于主动储蓄取用，同时记录消费";
+  const note=action==="move"?"储蓄账户直接调拨，支付渠道及普通储蓄保持原额":action==="in"?"普通储蓄转入锁定账户，资金渠道同步扣减":action==="out"?"锁定账户资金转回普通储蓄，到账渠道同步增加":action==="interest"?"仅登记到账收益":"属于主动储蓄取用，同时记录消费";
   shortTransferHint.textContent=`${date} 锁定账户余额 ${M(balance)}${walletLabel}。 ${note}。`+(date>td()?" 未来日期到期后才更新余额。":"");
 }
 shortTransferAccount.addEventListener("change",updateShortTransferHint);
@@ -10964,12 +11027,26 @@ saveShortTransfer.onclick=()=>{
   if(action==="in"&&amount>combinedSavingsAvailable(date).saving+0.005)return msg(`该日期储蓄余额可转入 ${M(combinedSavingsAvailable(date).saving)}`);
   if(action!=="in"&&action!=="interest"&&amount>shortAccountBalance(accountId,date)+0.005)
     return msg(`该日账户余额为 ${M(Math.max(0,shortAccountBalance(accountId,date)))}`);
+  if(action==="move"){
+    const dest=document.getElementById("shortTransferDestination").value;
+    if(dest===accountId||!activeShortAccounts().some(a=>a.id===dest))return msg("请选择不同的转入储蓄账户");
+    const pair="stm"+Date.now()+Math.random().toString(36).slice(2,7);
+    const base={date,type:"short_transfer",amount,note,shortInternalTransferId:pair};
+    const out={...base,id:pair+"_out",direction:"out",shortAccountId:accountId};
+    const incoming={...base,id:pair+"_in",direction:"in",shortAccountId:dest};
+    S.tx.push(out,incoming);
+    if(!shortLedgerValid(accountId)||!shortLedgerValid(dest)){
+      S.tx=S.tx.filter(t=>t.shortInternalTransferId!==pair);
+      return msg("调拨后储蓄账户余额不足，请核对日期及金额");
+    }
+    save();closeSheet("shortTransferSheet");render();return msg("储蓄账户调拨完成");
+  }
   const type=action==="interest"?"short_interest":action==="spend"?"short_spend":"short_transfer";
   const t={id:"sh"+Date.now(),date,type,shortAccountId:accountId,amount,note};
   if(type==="short_transfer"){
     t.direction=action;
     const walletId=shortTransferWallet.value;
-    if(walletId&& !Wallets.account(walletId))return msg("请选择有效的支付渠道");
+    if(!Wallets.account(walletId))return msg("请选择实际支付渠道；储蓄账户之间转账请使用直接调拨");
     if(walletId)t[action==="in"?"walletFromAccountId":"walletToAccountId"]=walletId;
   }
   const priorDates=walletFundingCheckDates(date);
@@ -11003,6 +11080,14 @@ function deleteShortRecord(id,alreadyConfirmed=false){
   const t=S.tx.find(x=>x.id===id);
   if(!t||!["short_transfer","short_interest","short_spend"].includes(t.type))return;
   if(!alreadyConfirmed&&!confirm("删除这笔短期储蓄记录？"))return;
+  if(t.shortInternalTransferId){
+    const pair=S.tx.filter(x=>x.shortInternalTransferId===t.shortInternalTransferId);
+    if(pair.length!==2)return msg("调拨记录不完整，请核对备份");
+    const original=S.tx;
+    S.tx=original.filter(x=>x.shortInternalTransferId!==t.shortInternalTransferId);
+    if(!pair.every(x=>shortLedgerValid(x.shortAccountId))){S.tx=original;return msg("撤销调拨将导致后续储蓄余额不足");}
+    save();render();return msg("两条关联调拨流水已同步撤销");
+  }
   const checkpoints=walletFundingCheckDates(t.date||td());
   const before=walletFundingSnapshots(checkpoints);
   const original=S.tx;
@@ -12698,6 +12783,7 @@ saveExtraSaving.onclick=()=>{
     amount,note
   };
   if(locked)tx.shortAccountId=accountId;
+  if(locked&&source!=="new"&&source!=="existing"&&!Wallets.account(extraSavingWallet.value))return msg("请选择实际转出账户；储蓄账户之间请使用直接调拨");
   if(locked&&extraSavingWallet.value){
     if(!Wallets.account(extraSavingWallet.value))return msg("请选择有效的实际资金账户");
     tx.walletFromAccountId=extraSavingWallet.value;
@@ -13879,6 +13965,7 @@ saveTxEdit.onclick=()=>{
   const t=S.tx.find(x=>x.id===editTxId.value);
   if(!t||!transactionEditable(t))return;
   // Preserve the original transaction before editing plan, date and allocations.
+  const expenseOriginal=t.type==="expense"?{...t}:null;
   const incomeOriginal=t.type==="income"?{...t,alloc:{...(t.alloc||{})}}:null;
   const incomeOriginalTransactions=incomeOriginal?S.tx:null;
   const editDate=document.getElementById("editIncomeDate")?.value||t.date||td();
@@ -14142,7 +14229,8 @@ saveTxEdit.onclick=()=>{
     }
     if(t.type==="short_transfer"){
       const walletId=document.getElementById("editShortWallet").value;
-      if(walletId&&!Wallets.account(walletId)){
+      if(!Wallets.account(walletId)){
+        Object.keys(t).forEach(k=>{if(!(k in previous))delete t[k]});
         Object.assign(t,previous);
         return msg("请选择有效的实际转账账户");
       }
@@ -14259,6 +14347,7 @@ saveTxEdit.onclick=()=>{
     applyIncomeOrdinaryWalletAllocation(incomeOriginal,true);
     applyIncomeOrdinaryWalletAllocation(t);
   }
+  if(expenseOriginal){applySavingExpenseWalletAllocation(expenseOriginal,true);applySavingExpenseWalletAllocation(t);}
   t.editedAt=Date.now();
 
   const reopenLivingHistory=returnToLivingHistory&&t.type==="living_settlement";
@@ -14471,6 +14560,7 @@ saveSpend.onclick=()=>{
     personalPlannedExpenseSnapshot
   });
 
+  applySavingExpenseWalletAllocation(S.tx.find(t=>t.id===id));
   plannedExpensePayment=null;
   save();
   const ef=accounting().effects[id]||{};
@@ -14569,6 +14659,7 @@ function removeTx(id){
   if(target.type==="living_batch")syncLivingSettlementTotals();
   if(target.type==="pocket_to_saving")applyPocketOrdinaryWalletAllocation(target,true);
   if(target.type==="income")applyIncomeOrdinaryWalletAllocation(target,true);
+  if(target.type==="expense")applySavingExpenseWalletAllocation(target,true);
   save();
   render();
 
