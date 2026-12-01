@@ -1,4 +1,4 @@
-const CACHE = "safespend-v10-165-wallet-checkpoint";
+const CACHE = "safespend-v10-166-direct-short-spend";
 const ASSETS = [
   "./",
   "./index.html",
