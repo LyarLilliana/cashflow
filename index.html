@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-165";
+  const build="10-166";
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
   if("serviceWorker" in navigator){
@@ -14369,6 +14369,7 @@ function openSpendRead(){
   if(window.AA)AA.restoreSpendingForm();
   plannedExpensePayment=null;
   spendBucket.value="safe";
+  spendRef.innerHTML="";
   spendPaymentMode.value="normal";
   spendBorrowDisposition.value="temporary";
   spendAmount.value="";
@@ -14382,6 +14383,19 @@ function openSpendRead(){
 }
 function refreshProjectOverrunUI(){return readView(()=>refreshProjectOverrunUIRead());}
 function refreshProjectOverrunUIRead(){
+  if(spendBucket.value==="saving"){
+    const accountId=selectedSpendShortAccount();
+    const walletField=document.getElementById("wallet_spend")?.closest(".walletField");
+    if(walletField)walletField.style.display=accountId?"none":"";
+    projectOverrunRow.style.display="none";
+    if(accountId){
+      const available=Math.max(0,shortAccountBalance(accountId,spendDate.value||td()));
+      spendHint.textContent=`账户可用 ${M(available)}`+(N(spendAmount.value)>available+0.005?" · 余额不足":"");
+    }else if(plannedExpensePayment?.kind!=="personal"){
+      spendHint.textContent=`当前储蓄余额 ${M(bal().saving)}`;
+    }
+    return;
+  }
   if(spendBucket.value==="safe"&&spendPaymentMode.value==="borrow"){
     projectOverrunRow.style.display="none";
     const p=S.projects.find(x=>x.id===spendBorrowProject.value);
@@ -14419,6 +14433,10 @@ function refreshProjectOverrunUIRead(){
   }
 }
 
+function selectedSpendShortAccount(){
+  const value=spendRef.value||"";
+  return spendBucket.value==="saving"&&value.startsWith("short:")?value.slice(6):"";
+}
 function refreshSpendRefs(){return readView(()=>refreshSpendRefsRead());}
 function refreshSpendRefsRead(){
   const t=spendBucket.value,b=t==="project"?null:bal();
@@ -14433,10 +14451,19 @@ function refreshSpendRefsRead(){
     if(projects.some(p=>p.id===previous))spendBorrowProject.value=previous;
   }
 
+  const previousRef=spendRef.value;
   if(t==="project"){
     refRow.style.display="block";
     refLabel.textContent="选择专项";
     spendRef.innerHTML='<option value="">请选择</option>'+activeProjects().map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join("");
+    if([...spendRef.options].some(o=>o.value===previousRef))spendRef.value=previousRef;
+  }else if(t==="saving"){
+    refRow.style.display="block";
+    refLabel.textContent="储蓄账户";
+    const date=spendDate.value||td();
+    const accounts=plannedExpensePayment?[]:activeShortAccounts();
+    spendRef.innerHTML=`<option value="">普通储蓄 · ${M(b.saving)}</option>`+accounts.map(a=>`<option value="short:${esc(a.id)}">${esc(a.name)} · ${M(shortAccountBalance(a.id,date))}</option>`).join("");
+    if([...spendRef.options].some(o=>o.value===previousRef))spendRef.value=previousRef;
   }else{
     refRow.style.display="none";
     spendRef.innerHTML="";
@@ -14458,7 +14485,9 @@ function refreshSpendRefsRead(){
         ?`当前储蓄余额 ${M(b.saving)}`
         :"请选择专项";
 
-  if(t==="project"||borrow)refreshProjectOverrunUI();
+  const walletField=document.getElementById("wallet_spend")?.closest(".walletField");
+  if(walletField)walletField.style.display=selectedSpendShortAccount()?"none":"";
+  if(t==="project"||t==="saving"||borrow)refreshProjectOverrunUI();
 }
 spendBucket.onchange=refreshSpendRefs;
 spendPaymentMode.addEventListener("change",refreshSpendRefs);
@@ -14488,6 +14517,23 @@ saveSpend.onclick=()=>{
     if(amount>available+0.005)return msg(`「${p.name}」当前可挪用 ${M(available)}，请调整金额`);
   }
 
+  const shortId=selectedSpendShortAccount();
+  if(bucket==="saving"&&shortId){
+    if(plannedExpensePayment)return msg("请通过储蓄账户取用或使用普通储蓄核销计划");
+    if(!activeShortAccounts().some(a=>a.id===shortId))return msg("请选择有效的短期储蓄账户");
+    const debit=Math.round(amount*100)/100;
+    if(!Number.isFinite(debit)||debit<=0)return msg("请输入有效金额");
+    const available=shortAccountBalance(shortId,spendDateValue);
+    if(debit>available+0.005)return msg(`账户可用 ${M(Math.max(0,available))}，请调整金额`);
+    const tx={id:"sh"+Date.now(),date:spendDateValue,type:"short_spend",shortAccountId:shortId,amount:debit,note};
+    S.tx.push(tx);
+    if(!shortLedgerValid(shortId)){
+      S.tx=S.tx.filter(t=>t.id!==tx.id);
+      return msg("扣款后后续储蓄余额不足，请调整日期或金额");
+    }
+    save();closeSheet("spendSheet");render();
+    return msg(`已从「${shortSavingsAccountLabel(shortId)}」支付 ${M(debit)}`);
+  }
   if(bucket==="saving"){
     if(b.saving<=0)return msg("当前储蓄余额为 0");
     if(amount>b.saving)return msg("这笔金额超过当前储蓄余额");
