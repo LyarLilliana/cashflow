@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-169";
+  const build="10-170";
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
   if("serviceWorker" in navigator){
@@ -79,6 +79,9 @@ button{touch-action:manipulation}
 .eyebrow{font-size:11px;color:var(--muted)}
 .heroValue{font-size:39px;font-weight:790;letter-spacing:-1px;margin:6px 0 5px}
 .heroSub{font-size:12px;color:var(--muted);line-height:1.55}
+.pocketCycleHeader{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pocketCycleHeader select{width:auto;max-width:70%;min-width:0;min-height:28px;padding:3px 7px;font-size:11px;border-radius:9px}
+#pocketCycleDates[hidden]{display:none}
 .heroAction{margin-top:14px;display:flex;gap:8px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
 /* 「现在」与「结果概览」共用同一组紧凑资金卡片样式。 */
@@ -2485,8 +2488,9 @@ details[open]>summary .savingsFoldChevron::before,
   <!-- NOW -->
   <section id="now" class="panel active">
     <div class="card hero">
-      <div class="eyebrow">当前零花钱</div>
+      <div class="pocketCycleHeader"><div class="eyebrow">当前零花钱</div><select id="pocketCyclePlan" aria-label="零花钱统计周期"></select></div>
       <div class="heroValue" id="safeNow">¥0</div>
+      <div class="heroSub" id="pocketCycleDates" hidden></div>
       
       <div class="heroAction">
         <button class="primary" style="flex:1" onclick="openIncome()">记录收入</button>
@@ -2498,8 +2502,8 @@ details[open]>summary .savingsFoldChevron::before,
         <button class="ghost wideAction" id="livingBatchBtn" onclick="openLivingBatch()">记录多日基础生活支出</button>
       </div>
       <div class="explain">
-        <div class="explainRow"><span>零花钱余额</span><strong id="whySafe">¥0</strong></div>
-        <div class="explainRow"><span>距离下一次周期收入</span><strong id="whyDays">—</strong></div>
+        <div class="explainRow"><span id="whySafeLabel">零花钱余额</span><strong id="whySafe">¥0</strong></div>
+        <div class="explainRow"><span id="whyDaysLabel">距离下一次周期收入</span><strong id="whyDays">—</strong></div>
         <div class="explainRow"><span>建议每日零花钱</span><strong id="dailyFree">¥0</strong></div>
         <div class="explainRow"><span id="dailyLivingStatusLabel">今日基础生活剩余</span><strong id="dailyLivingRemaining">¥0</strong></div>
         <div class="explainRow total"><span>建议每日总可花</span><strong id="dailyTotalSpend">¥0</strong></div>
@@ -2935,7 +2939,7 @@ details[open]>summary .savingsFoldChevron::before,
         <button class="danger" style="width:100%" id="resetAll">清空全部数据</button>
       </div>
     </div>
-    <div class="section"><div class="sectionTitle">应用版本</div><div class="card"><div class="row"><span>V10.169</span><button type="button" class="ghost" id="refreshSafeSpend">检查更新并重新加载</button></div></div></div>
+    <div class="section"><div class="sectionTitle">应用版本</div><div class="card"><div class="row"><span>V10.170</span><button type="button" class="ghost" id="refreshSafeSpend">检查更新并重新加载</button></div></div></div>
   </section>
 </div>
 
@@ -7305,9 +7309,16 @@ function renderNow(){
   const safe=currentPocketBalance(a,cycle);
   const b={safe,living:safe,bills:a.raw.bills,saving:a.saving};
   const projectTotal=sm(activeProjects(),p=>N(a.projects[p.id]||0));
-  safeNow.textContent=M(b.safe);
-  // “零花钱余额”与顶部“当前零花钱”严格使用同一个数。
-  livingBal.textContent=M(b.safe);
+  const pocketView=currentPocketView(b.safe,a.effects);
+  safeNow.textContent=M(pocketView.amount);
+  livingBal.textContent=M(pocketView.amount);
+  const pocketDates=document.getElementById("pocketCycleDates");
+  pocketDates.hidden=!pocketView.selected;
+  pocketDates.textContent=pocketView.range
+    ?pocketView.range.start+" 至 "+pocketView.range.end:"待首次到账";
+  document.getElementById("whySafeLabel").textContent=pocketView.selected?"实际可用零花钱":"零花钱余额";
+  document.getElementById("whyDaysLabel").textContent=pocketView.selected?"距离所选周期下次收入":"距离下一次周期收入";
+  const dailyBudget=pocketView.selected?Math.max(0,Math.min(b.safe,pocketView.amount)):Math.max(0,b.safe);
   const billStatus=currentCycleBillStatus();
 
   if(billStatus.complete){
@@ -7336,21 +7347,24 @@ function renderNow(){
   }
 
   const paint=(el,v)=>{el.style.color=v<=0?"var(--danger)":"inherit"};
-  paint(safeNow,b.safe);
-  paint(livingBal,b.safe);
+  paint(safeNow,pocketView.amount);
+  paint(livingBal,pocketView.amount);
   savingBal.style.color=cycleExpectedSaving<-.005?"var(--muted)":"var(--accent)";
 
   const next=nextRecurringIncome();
   const fallbackFunding=a.fallbackLivingFunding?.[td()]||null;
   if(next){
-    const days=diffDays(td(),next.nextDate);
-    const dailyPocket=days>0?Math.max(0,b.safe)/days:Math.max(0,b.safe);
+    const displayNext=pocketView.selected?pocketView.range?.nextDate:next.nextDate;
+    const days=displayNext?Math.max(0,diffDays(td(),displayNext)):0;
+    const dailyPocket=days>0?dailyBudget/days:dailyBudget;
     const livingRemaining=livingRemainingForDate(td());
     const dailyTotal=dailyPocket+livingRemaining;
     const batchToday=livingBatchShareForDate(td());
     const pendingNext=pendingIncomeForPlan(next.id,next.nextDate);
 
-    whyDays.textContent=pendingNext?"待到账":`${days} 天`;
+    whyDays.textContent=pocketView.selected
+      ?(!displayNext?"—":displayNext<=td()?"待到账":days+" 天")
+      :pendingNext?"待到账":`${days} 天`;
     dailyFree.textContent=M(dailyPocket);
     dailyFree.style.color=(dailyPocket<0)?"var(--danger)":"inherit";
     paintLivingDifference("dailyLivingStatusLabel","dailyLivingRemaining",livingDisplayDifference(td()),"今日基础生活");
@@ -7361,12 +7375,14 @@ function renderNow(){
       ?`<div class="row"><div><div class="name">${esc(next.name)} · 待到账</div><div class="meta">原定 ${next.nextDate}</div></div><div class="amount">${M(next.amount)}</div></div>`
       :`<div class="row"><div><div class="name">${esc(next.name)}</div><div class="meta">${next.nextDate} · ${freqLabel(next.freq)} · 计划储蓄 ${saveRuleLabel(next)}</div></div><div class="amount pos">${M(next.amount)}</div></div>`;
   }else{
-    const dailyPocket=Math.max(0,b.safe);
+    const displayNext=pocketView.range?.nextDate;
+    const days=displayNext?Math.max(0,diffDays(td(),displayNext)):0;
+    const dailyPocket=days>0?dailyBudget/days:dailyBudget;
     const livingRemaining=livingRemainingForDate(td());
     const dailyTotal=dailyPocket+livingRemaining;
     const batchToday=livingBatchShareForDate(td());
 
-    whyDays.textContent="—";
+    whyDays.textContent=displayNext?(displayNext<=td()?"待到账":days+" 天"):"—";
     dailyFree.textContent=M(dailyPocket);
     dailyFree.style.color=(dailyPocket<0)?"var(--danger)":"inherit";
     paintLivingDifference("dailyLivingStatusLabel","dailyLivingRemaining",livingDisplayDifference(td()),"今日基础生活");
@@ -8163,9 +8179,9 @@ function refreshStatsCycleSelects(){
   if(h)h.hidden=historyMode!=="cycle";
   if(v)v.hidden=savingRangePreset!=="cycle";
 }
-function selectedStatsCycleBounds(){
-  if(!selectedStatsCyclePlanId)return currentCycleResultBounds();
-  const plan=selectableIncomeCyclePlans().find(p=>p.id===selectedStatsCyclePlanId);
+function selectedStatsCycleBounds(planId=selectedStatsCyclePlanId){
+  if(!planId)return currentCycleResultBounds();
+  const plan=selectableIncomeCyclePlans().find(p=>p.id===planId);
   if(!plan)return currentCycleResultBounds();
   const receipts=cycleIncomeRows().filter(t=>t.planId===plan.id&&t.date<=td());
   const last=receipts[receipts.length-1];
@@ -8177,9 +8193,61 @@ function selectedStatsCycleBounds(){
   const scheduled=S.incomePlans.find(p=>p.id===plan.id)?.nextDate||"";
   const calculated=nextAfter(last.date,last.planFreqAtRecord||plan.freq);
   const next=nextReceipt?.date||recorded||(scheduled>last.date?scheduled:"")||calculated;
-  return {start:last.date,end:next?addDays(next,-1):td()};
+  const end=next?addDays(next,-1):td();
+  return {start:last.date,end:end<td()?td():end,nextDate:next};
 }
 
+
+const POCKET_CYCLE_PREF_KEY="safespend_pocket_cycle_v1";
+let selectedPocketCyclePlanId="";
+try{selectedPocketCyclePlanId=localStorage.getItem(POCKET_CYCLE_PREF_KEY)||"";}catch(e){}
+
+function refreshPocketCycleSelect(){
+  const el=document.getElementById("pocketCyclePlan");
+  const options=selectableIncomeCyclePlans();
+  if(selectedPocketCyclePlanId&&!options.some(p=>p.id===selectedPocketCyclePlanId))
+    selectedPocketCyclePlanId="";
+  const html='<option value="">最近到账周期</option>'+options.map(p=>
+    '<option value="'+esc(p.id)+'">'+esc(freqLabel(p.freq)+" · "+p.name)+'</option>').join("");
+  if(el.innerHTML!==html)el.innerHTML=html;
+  el.value=selectedPocketCyclePlanId;
+}
+function changePocketCyclePlan(id){
+  selectedPocketCyclePlanId=selectableIncomeCyclePlans().some(p=>p.id===id)?id:"";
+  try{localStorage.setItem(POCKET_CYCLE_PREF_KEY,selectedPocketCyclePlanId);}catch(e){}
+  readView(()=>renderNow());
+}
+function pocketPeriodNet(start,end,effects,rows=cycleIncomeRows()){
+  // Statistical windows overlap; count posted pocket movements once within
+  // each window. Intermediate automatic closeouts remain savings in the ledger.
+  const cutoff=addDays(end<td()?end:td(),1);
+  let net=0;
+  for(let i=0;i<rows.length;i++){
+    const t=rows[i];
+    if(t.date>=cutoff)break;
+    const closing=cyclePocketSnapshot(t,effects,cutoff);
+    if(t.date<start){
+      const opening=cyclePocketSnapshot(t,effects,start);
+      net+=N(closing.pocketBalance)-N(opening.pocketBalance);
+    }else{
+      // A carried balance from another receipt already included in this
+      // reporting window is an internal movement, not another allocation.
+      const internalCarry=i>0&&rows[i-1].date>=start?N(closing.pocketCarry):0;
+      net+=N(closing.pocketBalance)-internalCarry;
+    }
+  }
+  return Math.round(net*100)/100;
+}
+function currentPocketView(actual,effects){
+  refreshPocketCycleSelect();
+  const id=selectedPocketCyclePlanId;
+  if(!id)return {amount:actual,selected:false,range:null};
+  const rows=cycleIncomeRows().filter(t=>t.date<=td());
+  if(!rows.some(t=>t.planId===id))
+    return {amount:0,selected:true,range:null};
+  const range=selectedStatsCycleBounds(id);
+  return {amount:pocketPeriodNet(range.start,range.end,effects,rows),selected:true,range};
+}
 
 function selectedStatsCycleCaption(){
   const p=selectableIncomeCyclePlans().find(x=>x.id===selectedStatsCyclePlanId);
@@ -8930,6 +8998,7 @@ historyEndDate.addEventListener("change",()=>{
 historyCycleBtn.onclick=()=>setHistoryMode("cycle");
 historyWeekBtn.onclick=()=>setHistoryMode("week");
 historyCyclePlan.addEventListener("change",()=>changeSelectedStatsCycle(historyCyclePlan.value));
+document.getElementById("pocketCyclePlan").addEventListener("change",e=>changePocketCyclePlan(e.target.value));
 historyMonthBtn.onclick=()=>setHistoryMode("month");
 historyYearBtn.onclick=()=>setHistoryMode("year");
 historyAllBtn.onclick=()=>setHistoryMode("all");
