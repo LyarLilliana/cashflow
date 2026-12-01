@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-168";
+  const build="10-169";
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
   if("serviceWorker" in navigator){
@@ -65,12 +65,12 @@
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",sans-serif}
-body{min-height:100vh;padding-bottom:calc(84px + env(safe-area-inset-bottom))}
-body.sheet-scroll-locked{position:fixed;left:0;right:0;width:100%;overflow:hidden}
-body.sheet-scroll-locked .bottom{backdrop-filter:none;-webkit-backdrop-filter:none}
+html{height:100%;overflow:hidden}
+body{height:100%;height:100dvh;min-height:0;overflow:hidden;display:grid;grid-template-rows:minmax(0,1fr) auto}
+body.sheet-scroll-locked .app{overflow:hidden}
 button,input,select{font:inherit}
 button{touch-action:manipulation}
-.app{max-width:760px;margin:0 auto;padding:calc(12px + env(safe-area-inset-top)) 14px 28px}
+.app{grid-row:1;width:100%;min-height:0;max-width:760px;margin:0 auto;padding:calc(12px + env(safe-area-inset-top)) 14px 28px;overflow-y:auto;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch}
 .topbar{display:flex;align-items:center;justify-content:space-between;padding:8px 2px 14px}
 .brand h1{font-size:25px;margin:0;letter-spacing:-.4px}
 .brand p{font-size:12px;color:var(--muted);margin:3px 0 0}
@@ -1706,8 +1706,7 @@ input:focus,select:focus{border-color:#A6BFB6;box-shadow:0 0 0 3px rgba(47,111,9
 }
 
 .bottom{
-  position:fixed;left:0;right:0;bottom:0;background:rgba(255,255,255,.93);
-  backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+  position:relative;grid-row:2;width:100%;background:#fff;
   border-top:1px solid var(--line);padding:8px 10px calc(8px + env(safe-area-inset-bottom));z-index:10
 }
 .bottomIn{max-width:760px;margin:0 auto;display:grid;grid-template-columns:repeat(5,1fr);gap:5px}
@@ -2936,7 +2935,7 @@ details[open]>summary .savingsFoldChevron::before,
         <button class="danger" style="width:100%" id="resetAll">清空全部数据</button>
       </div>
     </div>
-    <div class="section"><div class="sectionTitle">应用版本</div><div class="card"><div class="row"><span>V10.168</span><button type="button" class="ghost" id="refreshSafeSpend">检查更新并重新加载</button></div></div></div>
+    <div class="section"><div class="sectionTitle">应用版本</div><div class="card"><div class="row"><span>V10.169</span><button type="button" class="ghost" id="refreshSafeSpend">检查更新并重新加载</button></div></div></div>
   </section>
 </div>
 
@@ -14883,7 +14882,7 @@ function activateMainTab(tab,{scrollTop=false}={}){
   }
   document.querySelectorAll(".nav").forEach(x=>x.classList.toggle("active",x.dataset.tab===tab));
   document.querySelectorAll(".panel").forEach(x=>x.classList.toggle("active",x.id===tab));
-  if(scrollTop)window.scrollTo({top:0,left:0,behavior:"auto"});
+  if(scrollTop)document.querySelector(".app")?.scrollTo({top:0,left:0,behavior:"auto"});
 }
 document.querySelectorAll(".nav").forEach(b=>b.onclick=()=>{
   activateMainTab(b.dataset.tab,{scrollTop:true});
@@ -14892,19 +14891,16 @@ document.querySelectorAll(".sheet").forEach(s=>s.addEventListener("click",e=>{if
 
 // 所有编辑弹窗共用滚动锁定，包含后加载的 AA、专项、信用及渠道弹窗。
 let sheetBackgroundScrollY=0;
-let sheetBackgroundPreviousTop="";
 function syncSheetBackgroundScroll(){
+  const app=document.querySelector(".app");
   const anySheetOpen=!!document.querySelector(".sheet.show");
   const locked=document.body.classList.contains("sheet-scroll-locked");
   if(anySheetOpen&&!locked){
-    sheetBackgroundScrollY=window.scrollY||window.pageYOffset||0;
-    sheetBackgroundPreviousTop=document.body.style.top;
-    document.body.style.top=`-${sheetBackgroundScrollY}px`;
+    sheetBackgroundScrollY=app?.scrollTop||0;
     document.body.classList.add("sheet-scroll-locked");
   }else if(!anySheetOpen&&locked){
     document.body.classList.remove("sheet-scroll-locked");
-    document.body.style.top=sheetBackgroundPreviousTop;
-    window.scrollTo(0,sheetBackgroundScrollY);
+    if(app)app.scrollTop=sheetBackgroundScrollY;
   }
 }
 // Observe sheet class changes directly, not every class change in every
