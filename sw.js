@@ -1,4 +1,4 @@
-const CACHE = "safespend-v10-168-history-date-display";
+const CACHE = "safespend-v10-169-viewport-grid";
 const ASSETS = [
   "./",
   "./index.html",
