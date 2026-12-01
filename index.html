@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-171";
+  const build="10-172";
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
   if("serviceWorker" in navigator){
@@ -96,10 +96,6 @@ button{touch-action:manipulation}
 #now .pocketAmountRow .heroValue{font-size:35px;line-height:1.12;margin:0;font-variant-numeric:tabular-nums}
 #pocketCycleDates{font-size:10.5px;line-height:1.3;white-space:nowrap;color:var(--muted)}
 #pocketCycleDates[hidden]{display:none}
-#now .hero .heroAction{margin-top:9px;gap:6px}
-#now .hero .heroAction button{min-height:38px;padding:8px 9px;font-size:13px}
-#now .hero .heroMiniActions{margin-top:6px;gap:6px}
-#now .hero .heroMiniActions button{min-height:34px;padding:6px 8px;font-size:11.5px;line-height:1.35}
 #now .hero .explain{margin-top:8px;padding:8px 10px;border-radius:12px}
 #now .hero .explainRow{padding:3px 0;gap:8px;font-size:11.5px}
 #now .hero .explainRow.total{margin-top:3px;padding-top:6px}
@@ -2962,7 +2958,7 @@ details[open]>summary .savingsFoldChevron::before,
         <button class="danger" style="width:100%" id="resetAll">清空全部数据</button>
       </div>
     </div>
-    <div class="section"><div class="sectionTitle">应用版本</div><div class="card"><div class="row"><span>V10.171</span><button type="button" class="ghost" id="refreshSafeSpend">检查更新并重新加载</button></div></div></div>
+    <div class="section"><div class="sectionTitle">应用版本</div><div class="card"><div class="row"><span>V10.172</span><button type="button" class="ghost" id="refreshSafeSpend">检查更新并重新加载</button></div></div></div>
   </section>
 </div>
 
