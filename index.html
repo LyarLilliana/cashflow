@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-166";
+  const build="10-167";
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
   if("serviceWorker" in navigator){
@@ -2951,6 +2951,7 @@ details[open]>summary .savingsFoldChevron::before,
     <div class="formGrid">
       <div><label>对应收入计划</label><select id="incPlan"></select></div>
       <div><label>到账金额</label><input id="incAmount" inputmode="decimal" type="number"></div>
+      <div><label>实际到账日期</label><input id="incReceivedDate" type="date"></div>
       <div><label>下一次周期收入日期</label><input id="incNextDate" type="date"></div>
       <div><label>本次优先储蓄</label><input id="incSaving" inputmode="decimal" type="number" min="0" step="0.01"></div>
       <div id="incSavingDestinationRow" style="display:none">
@@ -4139,6 +4140,21 @@ function cycleIncomeIdForDate(date){
 
 // Ordinary purchases logged after the opening recurring income on the same
 // calendar day belong to the new cycle, including old records with stale IDs.
+// Rebind only pocket-related records whose chronological owner changed when a receipt date was corrected.
+// Fixed bill reservations and living funding sources keep their own accounting rules.
+function rebindReceiptDateCycles(beforeRows){
+  const afterRows=cycleIncomeRows();
+  const owner=(rows,t)=>rows.filter(r=>r.id!==t.id&&(r.date<t.date||(r.date===t.date&&txStamp(r)<txStamp(t)))).slice(-1)[0]?.id||"";
+  for(const t of S.tx){
+    const ordinary=t.type==="expense"&&(t.bucket==="safe"||t.bucket==="living")&&!t.settledBillId&&!t.billHandledDirect;
+    const extra=t.type==="income"&&!isCycleIncomeTx(t);
+    const pocket=["pocket_to_saving","pocket_to_short","pocket_to_project"].includes(t.type);
+    if(!ordinary&&!extra&&!pocket)continue;
+    const oldOwner=owner(beforeRows,t),newOwner=owner(afterRows,t);
+    if(oldOwner!==newOwner&&(!t.cycleIncomeId||t.cycleIncomeId===oldOwner))t.cycleIncomeId=newOwner;
+  }
+  if(typeof invalidateCalculationScope==="function")invalidateCalculationScope();
+}
 function effectiveExpenseCycleIncomeId(t){
   const stored=String(t?.cycleIncomeId||"");
   if(!t||t.type!=="expense"||(t.bucket!=="safe"&&t.bucket!=="living"))return stored;
@@ -11745,6 +11761,8 @@ function openIncomeRead(){
   const next=nextPlannedIncome();
   if(next) incPlan.value=next.id;
   document.getElementById("incPocketRollover").value="reset";
+  const received=document.getElementById("incReceivedDate");
+  received.max=td();received.value=td();
   syncIncomeFromPlan();
   wallet_income.value=Wallets.account(S.settings.walletIncomeDefault)?S.settings.walletIncomeDefault:"";
   refreshIncomeSavingDestination();
@@ -11952,12 +11970,14 @@ function projectSuggestionInputs(){
     btn.addEventListener("click",()=>fillIncomeProjectGap(btn.dataset.id))
   );
 }
+function incomeReceivedDate(){return document.getElementById("incReceivedDate")?.value||td();}
 function recalcIncome(){return readView(()=>recalcIncomeRead());}
 function recalcIncomeRead(){
   const p=S.incomePlans.find(x=>x.id===incPlan.value);
   const recurring=!!(p&&isRecurringPlan(p));
-  const end=incomeDeductionWindowEnd(p,incNextDate.value);
-  const lp=livingPreviewForIncome(p,end,incDeductLiving.checked);
+  const start=incomeReceivedDate();
+  const end=incomeDeductionWindowEnd(p,incNextDate.value,start);
+  const lp=livingPreviewForIncome(p,end,incDeductLiving.checked,start);
   incLivingGuide.textContent=M(lp.amount);
   updateIncomeDeductionLabels("inc");
 
@@ -11978,7 +11998,7 @@ function recalcIncomeRead(){
     incLivingMeta.textContent=`本次预留 ${lp.days.length} 天 · 至 ${lp.end}`;
   }
 
-  const bills=incDeductBills.checked&&end?dueBillsBetween(td(),end):[];
+  const bills=incDeductBills.checked&&end?dueBillsBetween(start,end):[];
   incBills.textContent=M(sm(bills,x=>x.amount));
   incBillsMeta.textContent=incDeductBills.checked
     ?(end?"":"暂无下一次周期收入日期")
@@ -11990,10 +12010,11 @@ function recalcIncomeRead(){
 function recalcIncomeSummary(){return readView(()=>recalcIncomeSummaryRead());}
 function recalcIncomeSummaryRead(){
   const amount=N(incAmount.value),saving=N(incSaving.value),p=S.incomePlans.find(x=>x.id===incPlan.value),next=incNextDate.value;
-  const end=incomeDeductionWindowEnd(p,next);
-  const lp=livingPreviewForIncome(p,end,incDeductLiving.checked);
+  const start=incomeReceivedDate();
+  const end=incomeDeductionWindowEnd(p,next,start);
+  const lp=livingPreviewForIncome(p,end,incDeductLiving.checked,start);
   const living=N(lp.amount);
-  const billsList=incDeductBills.checked&&end?dueBillsBetween(td(),end):[];
+  const billsList=incDeductBills.checked&&end?dueBillsBetween(start,end):[];
   const bills=sm(billsList,x=>x.amount);
   const projects=[...document.querySelectorAll(".projectContrib")]
     .map(x=>({projectId:x.dataset.id,amount:N(x.value)}))
@@ -12019,10 +12040,10 @@ function recalcIncomeSummaryRead(){
   sumBillsLabel.textContent=incDeductBills.checked?"固定账单":"固定账单（本次不扣）";
   sumProjects.textContent=M(ps+lps);
   const recurring=!!(p&&isRecurringPlan(p));
-  const previous=recurring?openCycleIncomes().slice(-1)[0]:null;
+  const previous=recurring?openCycleIncomes(start).slice(-1)[0]:null;
   const rollover=document.getElementById("incPocketRollover");
   document.getElementById("incPocketRolloverRow").style.display=previous?"":"none";
-  const previousPocket=previous?N(cyclePocketSnapshot(previous,accounting().effects,td()).pocketBalance):0;
+  const previousPocket=previous?N(cyclePocketSnapshot(previous,accounting().effects,start).pocketBalance):0;
   document.getElementById("incPreviousPocket").textContent=M(previousPocket);
   const opening=safe+(previous&&rollover.value==="carry"?previousPocket:0);
   sumSafe.textContent=M(opening);
@@ -12042,6 +12063,7 @@ function recalcIncomeSummaryRead(){
   refreshIncomeSavingDestination();
 }
 [incAmount,incSaving,incNextDate].forEach(x=>x.addEventListener("input",()=>x===incNextDate?recalcIncome():recalcIncomeSummary()));
+document.getElementById("incReceivedDate").addEventListener("change",recalcIncome);
 [incDeductLiving,incDeductBills].forEach(x=>x.addEventListener("change",recalcIncome));
 document.getElementById("incPocketRollover").addEventListener("change",recalcIncomeSummary);
 
@@ -12088,10 +12110,13 @@ saveIncome.onclick=()=>{
   const plan=S.incomePlans.find(x=>x.id===planId);
   const recurring=!!(plan&&isRecurringPlan(plan));
   const next=recurring?incNextDate.value:"";
-  const end=incomeDeductionWindowEnd(plan,next);
-  const lp=livingPreviewForIncome(plan,end,incDeductLiving.checked);
+  const start=incomeReceivedDate();
+  if(start>td())return msg("到账日期不能晚于今天");
+  if(recurring&&(!next||next<=start))return msg("下一次周期收入日期需要晚于实际到账日期");
+  const end=incomeDeductionWindowEnd(plan,next,start);
+  const lp=livingPreviewForIncome(plan,end,incDeductLiving.checked,start);
   const living=N(lp.amount);
-  const billsList=incDeductBills.checked&&end?dueBillsBetween(td(),end):[];
+  const billsList=incDeductBills.checked&&end?dueBillsBetween(start,end):[];
   const bills=sm(billsList,x=>x.amount);
   const billItems=billsList.map(x=>({billId:x.id,dueDate:x.dueDate,amount:N(x.amount)}));
 
@@ -12120,12 +12145,12 @@ saveIncome.onclick=()=>{
 
   const planNextDateBefore=plan?.nextDate||"";
   const planFreqAtRecord=plan?.freq||"none";
-  const currentCycleIncomeId=!recurring?(currentCycleStats().income?.id||""):"";
+  const currentCycleIncomeId=!recurring?cycleIncomeIdForDate(start):"";
 
   const pending=recurring?pendingIncomeForPlan(planId,planNextDateBefore):null;
   const tx={
     id:pending?.id||("i"+Date.now()),
-    date:td(),
+    date:start,
     type:"income",
     planId,
     planNameAtRecord:plan?.name||"",
@@ -12143,7 +12168,7 @@ saveIncome.onclick=()=>{
     ...(recurring?{pocketRollover:document.getElementById("incPocketRollover").value==="carry"?"carry":"reset"}:{}),
     livingCoverageStart:incDeductLiving.checked&&!lp.missingWindow?lp.start:"",
     livingCoverageEnd:incDeductLiving.checked&&!lp.missingWindow?lp.end:"",
-    livingRateAtRecord:recurring?livingRateForDate(td()):0,
+    livingRateAtRecord:recurring?livingRateForDate(start):0,
     scheduledDate:pending?.scheduledDate||planNextDateBefore,
     wasPending:!!pending,
     pendingRecordedDate:pending?.pendingRecordedDate||pending?.date||"",
@@ -12152,6 +12177,7 @@ saveIncome.onclick=()=>{
   };
 
   const priorIncomeTx=S.tx;
+  const priorCycleRows=cycleIncomeRows().map(x=>({...x}));
   if(pending){
     const idx=S.tx.findIndex(x=>x.id===pending.id);
     if(idx>=0)S.tx=[...S.tx.slice(0,idx),tx,...S.tx.slice(idx+1)];
@@ -12174,6 +12200,8 @@ saveIncome.onclick=()=>{
     }
   }
 
+  if(recurring&&start<td())rebindReceiptDateCycles(priorCycleRows);
+  syncLivingSettlementTotals();
   applyIncomeOrdinaryWalletAllocation(tx);
   incIncomeNote.value="";
   save();
@@ -13253,7 +13281,7 @@ function txIncomeEditSelection(t){
   return {selected,plan,recurring,isExtra:selected==="__extra__"};
 }
 function incomeEditCoverageWindow(t,recurring,next){
-  const start=recurring?t.date:(document.getElementById("editIncomeDate")?.value||t.date);
+  const start=document.getElementById("editIncomeDate")?.value||t.date;
   const end=recurring?next:(t.deductionWindowEnd&&t.deductionWindowEnd>start
     ?t.deductionWindowEnd:incomeDeductionWindowEnd(null,"",start));
   return {start,end};
@@ -13309,12 +13337,12 @@ function recalcIncomeEditSummaryRead(t){
     livingMeta.textContent="缺少可计算的下一次收入日期，目前没有基础生活预留。";
   }else if(!s.recurring&&s.livingInfo.extra){
     livingMeta.textContent="单次收入没有独立生活周期。";
-  }else if(s.recurring&&(!s.next || s.next<=t.date)){
+  }else if(s.recurring&&(!s.next || s.next<=s.livingInfo.start)){
     livingMeta.textContent="请选择晚于这笔收入到账日的下一次周期收入日期。";
   }else if(s.livingInfo.skippedDays>0){
-    livingMeta.textContent=`从 ${t.date} 到 ${s.next} 共 ${s.livingInfo.totalDays} 天，其中 ${s.livingInfo.skippedDays} 天由其他收入覆盖，本次预留 ${s.livingInfo.days.length} 天。`;
+    livingMeta.textContent=`从 ${s.livingInfo.start} 到 ${s.next} 共 ${s.livingInfo.totalDays} 天，其中 ${s.livingInfo.skippedDays} 天由其他收入覆盖，本次预留 ${s.livingInfo.days.length} 天。`;
   }else{
-    livingMeta.textContent=`从 ${t.date} 到下一次周期收入 ${s.next}，本次预留 ${s.livingInfo.days.length} 天基础生活。`;
+    livingMeta.textContent=`从 ${s.livingInfo.start} 到下一次周期收入 ${s.next}，本次预留 ${s.livingInfo.days.length} 天基础生活。`;
   }
   document.getElementById("editIncLivingGuide").textContent=M(s.livingInfo.amount);
   document.getElementById("editIncBills").textContent=M(s.bills);
@@ -13343,7 +13371,7 @@ function refreshIncomeEditFieldsRead(t){
   const dateRow=document.getElementById("editIncomeDateRow");
   const nextRow=document.getElementById("editIncomeNextRow");
   const noteRow=document.getElementById("editIncomeNoteRow");
-  dateRow.style.display=isExtra?"":"none";
+  dateRow.style.display="";
   nextRow.style.display=recurring?"":"none";
   noteRow.style.display=isExtra?"":"none";
   if(recurring){
@@ -13968,6 +13996,7 @@ saveTxEdit.onclick=()=>{
   const expenseOriginal=t.type==="expense"?{...t}:null;
   const incomeOriginal=t.type==="income"?{...t,alloc:{...(t.alloc||{})}}:null;
   const incomeOriginalTransactions=incomeOriginal?S.tx:null;
+  const priorCycleRows=incomeOriginal?cycleIncomeRows().map(x=>({...x})):[];
   const editDate=document.getElementById("editIncomeDate")?.value||t.date||td();
   const incomeAuditStart=editDate<t.date?editDate:(t.date||td());
   const incomeAuditDays=incomeOriginal?walletFundingCheckDates(incomeAuditStart):[];
@@ -13991,7 +14020,7 @@ saveTxEdit.onclick=()=>{
     const destinationChoice=document.getElementById("editIncomeSavingDestination").value;
     if(!incomeSavingSelectionValid(saving,destinationChoice))
       return msg("请选择有效的优先储蓄账户");
-    if(recurring&&(!next||next<=t.date))return msg("下一次周期收入日期需要晚于这笔收入日期");
+    if(recurring&&(!next||next<=editDate))return msg("下一次周期收入日期需要晚于这笔收入日期");
     if(repayments.some(x=>{
       const own=sm((t.alloc?.projects||[]).filter(v=>v.projectId===x.projectId&&v.repayment),v=>N(v.amount));
       return x.amount>projectRepayPending(x.projectId)+own+0.005;
@@ -14018,9 +14047,7 @@ saveTxEdit.onclick=()=>{
       incomeKind=recurring?"recurring":"planned_extra";
     }
 
-    const editedIncomeDate=isExtra
-      ?(document.getElementById("editIncomeDate").value||t.date||td())
-      :t.date;
+    const editedIncomeDate=editDate;
     if(editedIncomeDate>td())return msg("到账日期不能晚于今天");
 
     t.planId=planId;
@@ -14343,6 +14370,7 @@ saveTxEdit.onclick=()=>{
   }
   // 保存前重新归属历史生活结算，避免更改扣除开关后多算结余。
   if(t.type==="income"){
+    if(incomeOriginal.date!==t.date||isCycleIncomeTx(incomeOriginal)!==isCycleIncomeTx(t))rebindReceiptDateCycles(priorCycleRows);
     syncLivingSettlementTotals();
     applyIncomeOrdinaryWalletAllocation(incomeOriginal,true);
     applyIncomeOrdinaryWalletAllocation(t);
