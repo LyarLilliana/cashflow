@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-167";
+  const build="10-168";
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
   if("serviceWorker" in navigator){
@@ -1167,6 +1167,11 @@ input[type="date"]::-webkit-calendar-picker-indicator{
   opacity:0;
   cursor:pointer;
 }
+.editDateNav{display:grid;grid-template-columns:36px minmax(0,1fr) 36px;gap:4px;align-items:center;width:100%;min-width:0}
+.editDateNav input[type="date"]{width:100%;min-width:0;max-width:100%;box-sizing:border-box;font-size:12px;padding:0 3px;opacity:1;position:static;color:var(--text);text-align:center}
+.formGrid .editDateNav button,.editDateNav button{width:36px;min-width:0;height:46px;min-height:46px;padding:0;font-size:20px;line-height:1;border:1px solid var(--line);border-radius:12px;background:#fff;color:var(--accent)}
+.editDateNav button:disabled{opacity:.35}
+.editDateValue{font-size:11px;color:var(--muted);margin-top:4px;font-variant-numeric:tabular-nums}
 .dateFieldWrap:focus-within .dateVisual{
   border-color:#A6BFB6;
   box-shadow:0 0 0 3px rgba(47,111,94,.08);
@@ -2931,6 +2936,7 @@ details[open]>summary .savingsFoldChevron::before,
         <button class="danger" style="width:100%" id="resetAll">清空全部数据</button>
       </div>
     </div>
+    <div class="section"><div class="sectionTitle">应用版本</div><div class="card"><div class="row"><span>V10.168</span><button type="button" class="ghost" id="refreshSafeSpend">检查更新并重新加载</button></div></div></div>
   </section>
 </div>
 
@@ -4117,10 +4123,11 @@ function transactionBelongsToCycle(t,incomeTx,next){
   return !!owner&&owner.id===incomeTx.id;
 }
 
-function cycleTransactionsForIncome(incomeTx,beforeExclusive=""){
+function beforeCycleCutoff(t,date,stamp=null){return !date||!t.date||t.date<date||(t.date===date&&stamp!==null&&(t._sortStamp??txStamp(t))<stamp);}
+function cycleTransactionsForIncome(incomeTx,beforeExclusive="",beforeStamp=null){
   const {next}=cycleWindowForIncome(incomeTx);
   return S.tx.filter(t=>(!t.date||t.date<=td())
-    &&(!beforeExclusive||!t.date||t.date<beforeExclusive)
+    &&beforeCycleCutoff(t,beforeExclusive,beforeStamp)
     &&transactionBelongsToCycle(t,incomeTx,next));
 }
 
@@ -4166,13 +4173,13 @@ function effectiveExpenseCycleIncomeId(t){
   }
   return stored;
 }
-function cyclePocketSnapshot(incomeTx,postedEffectsOverride=null,beforeExclusive=""){
+function cyclePocketSnapshot(incomeTx,postedEffectsOverride=null,beforeExclusive="",beforeStamp=null){
   const {next}=cycleWindowForIncome(incomeTx);
-  const cycleTx=cycleTransactionsForIncome(incomeTx,beforeExclusive);
+  const cycleTx=cycleTransactionsForIncome(incomeTx,beforeExclusive,beforeStamp);
 
   const expenses=cycleTx.filter(t=>t.type==="expense");
   const billReleases=billReleaseEvents().filter(t=>t.cycleIncomeId===incomeTx.id
-    &&t.date<=td()&&(!beforeExclusive||t.date<beforeExclusive));
+    &&t.date<=td()&&beforeCycleCutoff(t,beforeExclusive,beforeStamp));
   // The posting engine passes its effects to avoid recursive accounting and
   // to use only spending already posted by the time the cycle closes.
   const postedEffects=postedEffectsOverride
@@ -4625,13 +4632,16 @@ function accounting(asOf=td()){
     // Close the old cycle first; dated living settlements then credit
     // the new pocket before same-day pocket transfers.
     if(t.type==="living_settlement")return 1.75;
-    if(t.type==="cycle_close_saving")return 0;
+    if(t.type==="cycle_close_saving")return 4;
     if(t.type==="income")return 1;
     if(t.type==="living_gap_reserve")return 1.5;
     if(t.type==="living_gap_close")return 3;
     return 2;
   };
 
+  const receiptRowsByDate=new Map();
+  for(const receipt of cycleIncomeRows()){if(!receiptRowsByDate.has(receipt.date))receiptRowsByDate.set(receipt.date,[]);receiptRowsByDate.get(receipt.date).push(receipt);}
+  const receiptSegment=t=>(receiptRowsByDate.get(t.date)||[]).filter(r=>txStamp(r)<=(t._sortStamp??txStamp(t))).length;
   const datedTransactions=S.tx.map(t=>
     t.type==="living_settlement"&&t.coveredDate&&t.coveredDate!==t.date
       ?{...t,date:t.coveredDate}:t
@@ -4641,6 +4651,8 @@ function accounting(asOf=td()){
     .sort((a,b)=>{
       if(String(a.date)!==String(b.date))return String(a.date).localeCompare(String(b.date));
 
+      const segmentA=receiptSegment(a),segmentB=receiptSegment(b);
+      if(segmentA!==segmentB)return segmentA-segmentB;
       const pa=accountingDayPriority(a);
       const pb=accountingDayPriority(b);
       if(pa!==pb)return pa-pb;
@@ -4777,7 +4789,7 @@ function accounting(asOf=td()){
     if(t.type==="cycle_close_saving"){
       // Sweep the closing income plan alone; preserve other open plan pockets.
       const source=S.tx.find(x=>x.id===t.sourceIncomeId);
-      const signed=source?N(cyclePocketSnapshot(source,effects,t.date).pocketBalance):0;
+      const signed=source?N(cyclePocketSnapshot(source,effects,t.date,t._sortStamp??null).pocketBalance):0;
       const nextIncome=S.tx.find(x=>x.id===t.nextIncomeId);
       const amount=nextIncome?.pocketRollover==="carry"?0:
         Math.min(Math.max(0,signed),Math.max(0,N(raw.safe)));
@@ -5464,8 +5476,10 @@ function livingDayInfo(date=td()){
 function livingSettlementBudgetOwner(t){
   const date=t?.coveredDate||t?.date||"";
   // Funding ownership (sourceIncomeId) remains separate from pocket ownership.
-  if(!S.settings.pocketSettlementFrom||date>=S.settings.pocketSettlementFrom)
-    return cycleIncomeIdForDate(date);
+  if(!S.settings.pocketSettlementFrom||date>=S.settings.pocketSettlementFrom){
+    const rows=cycleIncomeRows();
+    return rows.filter(r=>r.date<date||(r.date===date&&txStamp(r)<txStamp(t))).slice(-1)[0]?.id||cycleIncomeIdForDate(date);
+  }
   const funded=livingDayInfo(date);
   return funded.covered&&funded.incomeId
     ?funded.incomeId
@@ -5565,8 +5579,9 @@ function dailyExpenseMatchesFundedLivingCycle(t,info){
   if(info.fallback)return true;
   const boundCycleId=effectiveExpenseCycleIncomeId(t);
   // A newer receipt may use a daily allowance already reserved by an older one.
+  const settlement=livingSettlementForDate(t.date);
   const budgetOwner=(!S.settings.pocketSettlementFrom||t.date>=S.settings.pocketSettlementFrom)
-    ?cycleIncomeIdForDate(t.date):info.incomeId;
+    ?(settlement?livingSettlementBudgetOwner(settlement):cycleIncomeIdForDate(t.date)):info.incomeId;
   return !boundCycleId||boundCycleId===budgetOwner;
 }
 function livingSettlementPreviewForDate(date,allowance,manual){
@@ -13982,8 +13997,8 @@ function openTxEditRead(id){
   }
 
   Wallets.injectEditor(t);
-  // 编辑表单是动态生成的；此时再增强日期控件，保证 iOS 日期框
-  // 与 App 其他输入框使用完全一致的 46px 高度、圆角和 YYYY-MM-DD 显示。
+  // History date fields use visible native inputs and day-step controls.
+  enhanceEditableHistoryDates(editTxFields);
   enhanceDateInputs();
   syncDateDisplays();
   editTxSheet.classList.add("show");
@@ -13996,6 +14011,7 @@ saveTxEdit.onclick=()=>{
   const expenseOriginal=t.type==="expense"?{...t}:null;
   const incomeOriginal=t.type==="income"?{...t,alloc:{...(t.alloc||{})}}:null;
   const incomeOriginalTransactions=incomeOriginal?S.tx:null;
+  const incomeRelatedBefore=incomeOriginal?S.tx.map(row=>({row,fields:{...row}})):[];
   const priorCycleRows=incomeOriginal?cycleIncomeRows().map(x=>({...x})):[];
   const editDate=document.getElementById("editIncomeDate")?.value||t.date||td();
   const incomeAuditStart=editDate<t.date?editDate:(t.date||td());
@@ -14007,8 +14023,9 @@ saveTxEdit.onclick=()=>{
   const restoreIncome=()=>{
     if(!incomeOriginal)return;
     S.tx=incomeOriginalTransactions;
-    Object.keys(t).forEach(key=>{if(!(key in incomeOriginal))delete t[key]});
+    for(const {row,fields} of incomeRelatedBefore){Object.keys(row).forEach(key=>{if(!(key in fields))delete row[key]});Object.assign(row,fields);}
     Object.assign(t,incomeOriginal);
+    invalidateCalculationScope();
   };
 
   if(t.type==="income"){
@@ -14351,6 +14368,9 @@ saveTxEdit.onclick=()=>{
     return msg("修改后的专项转账导致账户余额不足，请核对金额与存放渠道");
   }
   if(incomeOriginal){
+    if(incomeOriginal.date!==t.date||isCycleIncomeTx(incomeOriginal)!==isCycleIncomeTx(t))rebindReceiptDateCycles(priorCycleRows);
+    syncLivingSettlementTotals();
+    invalidateCalculationScope();
     if(N(t.alloc?.saving)>.005&&!Wallets.account(t.walletAccountId)){
       restoreIncome();
       return msg("请选择实际到账渠道，以记录储蓄存放位置");
@@ -14370,8 +14390,6 @@ saveTxEdit.onclick=()=>{
   }
   // 保存前重新归属历史生活结算，避免更改扣除开关后多算结余。
   if(t.type==="income"){
-    if(incomeOriginal.date!==t.date||isCycleIncomeTx(incomeOriginal)!==isCycleIncomeTx(t))rebindReceiptDateCycles(priorCycleRows);
-    syncLivingSettlementTotals();
     applyIncomeOrdinaryWalletAllocation(incomeOriginal,true);
     applyIncomeOrdinaryWalletAllocation(t);
   }
@@ -14925,6 +14943,7 @@ syncSheetBackgroundScroll();
 
 
 function syncOneDateDisplay(input){
+  if(input?.dataset.dateEnhanced==="history"){const nav=input.closest(".editDateNav");const v=nav?.nextElementSibling;if(v?.classList.contains("editDateValue"))v.textContent=input.value||"请选择日期";const buttons=nav?.querySelectorAll("button");if(buttons?.length===2){buttons[0].disabled=!!(input.min&&input.value<=input.min);buttons[1].disabled=!!(input.max&&input.value>=input.max);}return;}
   const wrap=input?.closest(".dateFieldWrap");
   const visual=wrap?.querySelector(".dateVisual");
   if(!visual)return;
@@ -14933,7 +14952,7 @@ function syncOneDateDisplay(input){
   wrap.classList.toggle("empty",!input.value);
 }
 function syncDateDisplays(root=document){
-  root.querySelectorAll('.dateFieldWrap input[type="date"]').forEach(syncOneDateDisplay);
+  root.querySelectorAll('.dateFieldWrap input[type="date"],.editDateNav input[type="date"]').forEach(syncOneDateDisplay);
 }
 let dateSyncFrame=0;
 const dateSyncRoots=new Set();
@@ -14946,6 +14965,24 @@ function queueDateDisplays(root){
     dateSyncRoots.clear();
   });
 }
+function enhanceEditableHistoryDates(root){
+  root.querySelectorAll('input[type="date"]').forEach(input=>{
+    if(input.dataset.dateEnhanced==="history")return;
+    input.dataset.dateEnhanced="history";
+    const parent=input.parentNode;
+    const nav=document.createElement("div");nav.className="editDateNav";
+    const prev=document.createElement("button"),next=document.createElement("button"),value=document.createElement("div");
+    prev.type=next.type="button";prev.textContent="‹";next.textContent="›";
+    prev.setAttribute("aria-label","前一天");next.setAttribute("aria-label","后一天");
+    value.className="editDateValue";
+    parent.insertBefore(nav,input);nav.append(prev,input,next);parent.insertBefore(value,nav.nextSibling);
+    const sync=()=>syncOneDateDisplay(input);
+    const move=delta=>{const d=addDays(input.value||td(),delta);if((input.min&&d<input.min)||(input.max&&d>input.max))return;input.value=d;input.dispatchEvent(new Event("change",{bubbles:true}));sync();};
+    prev.addEventListener("click",()=>move(-1));next.addEventListener("click",()=>move(1));
+    input.addEventListener("input",sync);input.addEventListener("change",sync);sync();
+  });
+}
+document.getElementById("refreshSafeSpend").onclick=()=>{const url=new URL(location.href);url.searchParams.set("refresh",String(Date.now()));location.replace(url.href);};
 function enhanceDateInputs(){
   const ua=navigator.userAgent||"";
   const isIOS=/iPhone|iPad|iPod/i.test(ua);
@@ -14955,13 +14992,14 @@ function enhanceDateInputs(){
   // so tapping/filling/selecting a date remains fully reliable.
   if(!isIOS){
     document.querySelectorAll('input[type="date"]').forEach(input=>{
+      if(input.dataset.dateEnhanced==="history")return;
       input.dataset.dateEnhanced="native";
     });
     return;
   }
 
   document.querySelectorAll('input[type="date"]').forEach(input=>{
-    if(input.dataset.dateEnhanced==="1")return;
+    if(input.dataset.dateEnhanced==="1"||input.dataset.dateEnhanced==="history")return;
     input.dataset.dateEnhanced="1";
 
     const parent=input.parentNode;
