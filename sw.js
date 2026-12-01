@@ -1,4 +1,4 @@
-const CACHE = "safespend-v10-164-wallet-ledger";
+const CACHE = "safespend-v10-165-wallet-checkpoint";
 const ASSETS = [
   "./",
   "./index.html",
@@ -6,7 +6,7 @@ const ASSETS = [
   "./project-transfer.js?v=10-154",
   "./project-wallet.js?v=10-154",
   "./project-savings.js?v=10-163",
-  "./wallet-accounts.js?v=10-164",
+  "./wallet-accounts.js?v=10-165",
   "./aa.js",
   "./manifest.webmanifest",
   "./apple-touch-icon.png",
