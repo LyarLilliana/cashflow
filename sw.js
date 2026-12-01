@@ -1,4 +1,4 @@
-const CACHE = "safespend-v10-170-pocket-cycle";
+const CACHE = "safespend-v10-171-compact-pocket";
 const ASSETS = [
   "./",
   "./index.html",
