@@ -1,4 +1,4 @@
-const CACHE = "safespend-v10-166-direct-short-spend";
+const CACHE = "safespend-v10-167-receipt-date";
 const ASSETS = [
   "./",
   "./index.html",
