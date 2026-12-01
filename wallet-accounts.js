@@ -46,8 +46,28 @@ function grossBalanceAt(id,asOf){
       anchor=t;anchorIndex=j;
     }
   });
-  if(anchor)return round(anchor.walletGrossCheckpoint+rows.reduce((n,t,j)=>
-    n+((t.date>anchor.date||t.date===anchor.date&&j>anchorIndex)?effect(t,id):0),0));
+  if(anchor){
+    // A calibration captures all same-day movements already entered at that
+    // moment. If one is later edited or deleted, post only its net change.
+    // Older dates remain absorbed by the verified checkpoint.
+    const snapshot=Array.isArray(anchor.walletSameDayEffects)?anchor.walletSameDayEffects:null;
+    if(!snapshot)return round(anchor.walletGrossCheckpoint+rows.reduce((n,t,j)=>
+      n+((t.date>anchor.date||t.date===anchor.date&&j>anchorIndex)?effect(t,id):0),0));
+    const captured=new Map(snapshot.map(x=>[x.id,round(x.amount)]));
+    let movement=0;
+    for(const [j,t] of rows.entries()){
+      if(t.type==="wallet_adjustment"||!t.id)continue;
+      if(captured.has(t.id)){
+        movement+=effect(t,id)-captured.get(t.id);
+        captured.delete(t.id);
+      }else if(t.date>anchor.date||t.date===anchor.date&&j>anchorIndex){
+        movement+=effect(t,id);
+      }
+    }
+    // Deleting a previously captured same-day row reverses its ledger effect.
+    for(const amount of captured.values())movement-=amount;
+    return round(anchor.walletGrossCheckpoint+movement);
+  }
   return round(round(a.openingBalance)+rows.reduce((n,t)=>n+effect(t,id),0));
 }
 function reservedAt(id,asOf){
@@ -320,7 +340,9 @@ function saveAccount(){
     const delta=round(target-balance(id));
     a.name=title;
     S.tx.push({id:"wa"+Date.now(),date:td(),type:"wallet_adjustment",
-      walletAccountId:id,delta,targetBalance:target,walletBalanceBasis:"available",walletGrossCheckpoint:round(target+reservedAt(id,td())),note:$("wallet_accountNote").value.trim()});
+      walletAccountId:id,delta,targetBalance:target,walletBalanceBasis:"available",walletGrossCheckpoint:round(target+reservedAt(id,td())),
+      walletSameDayEffects:(S.tx||[]).filter(t=>t.id&&t.date===td()&&t.type!=="wallet_adjustment")
+        .map(t=>({id:t.id,amount:effect(t,id)})),note:$("wallet_accountNote").value.trim()});
   }else S.paymentAccounts.push({id:"wallet_"+Date.now(),name:title,openingBalance:target});
   save();closeSheet("walletAccountSheet");renderAll();msg("渠道余额已更新");
 }
