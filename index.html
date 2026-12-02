@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-173";
+  const build="10-174";
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
   if("serviceWorker" in navigator){
@@ -2958,7 +2958,7 @@ details[open]>summary .savingsFoldChevron::before,
         <button class="danger" style="width:100%" id="resetAll">清空全部数据</button>
       </div>
     </div>
-    <div class="section"><div class="sectionTitle">应用版本</div><div class="card"><div class="row"><span>V10.173</span><button type="button" class="ghost" id="refreshSafeSpend">检查更新并重新加载</button></div></div></div>
+    <div class="section"><div class="sectionTitle">应用版本</div><div class="card"><div class="row"><span>V10.174</span><button type="button" class="ghost" id="refreshSafeSpend">检查更新并重新加载</button></div></div></div>
   </section>
 </div>
 
@@ -8238,25 +8238,18 @@ function changePocketCyclePlan(id){
   readView(()=>renderNow());
 }
 function pocketPeriodNet(start,end,effects,rows=cycleIncomeRows()){
-  // Statistical windows overlap; count posted pocket movements once within
-  // each window. Intermediate automatic closeouts remain savings in the ledger.
-  const cutoff=addDays(end<td()?end:td(),1);
-  let net=0;
-  for(let i=0;i<rows.length;i++){
-    const t=rows[i];
-    if(t.date>=cutoff)break;
-    const closing=cyclePocketSnapshot(t,effects,cutoff);
-    if(t.date<start){
-      const opening=cyclePocketSnapshot(t,effects,start);
-      net+=N(closing.pocketBalance)-N(opening.pocketBalance);
-    }else{
-      // A carried balance from another receipt already included in this
-      // reporting window is an internal movement, not another allocation.
-      const internalCarry=i>0&&rows[i-1].date>=start?N(closing.pocketCarry):0;
-      net+=N(closing.pocketBalance)-internalCarry;
-    }
-  }
-  return Math.round(net*100)/100;
+  // The chosen plan sets the reporting window, not a separate pocket account.
+  // Each receipt closes the preceding ledger segment. A reset settles the old
+  // signed balance; a carry embeds that balance in the successor snapshot.
+  // Summing the historical snapshots would revive closed debt or savings.
+  const asOf=end<td()?end:td();
+  if(!start||start>asOf)return 0;
+  const cutoff=addDays(asOf,1);
+  const latest=rows.filter(t=>t.date>=start&&t.date<cutoff).slice(-1)[0];
+  if(!latest)return 0;
+  // The latest snapshot already includes any legitimate carry and all posted
+  // income, spending, daily living releases and transfers in its segment.
+  return Math.round(N(cyclePocketSnapshot(latest,effects,cutoff).pocketBalance)*100)/100;
 }
 function currentPocketView(actual,effects){
   refreshPocketCycleSelect();
