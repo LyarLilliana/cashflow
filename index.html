@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-172";
+  const build="10-173";
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
   if("serviceWorker" in navigator){
@@ -2958,7 +2958,7 @@ details[open]>summary .savingsFoldChevron::before,
         <button class="danger" style="width:100%" id="resetAll">清空全部数据</button>
       </div>
     </div>
-    <div class="section"><div class="sectionTitle">应用版本</div><div class="card"><div class="row"><span>V10.172</span><button type="button" class="ghost" id="refreshSafeSpend">检查更新并重新加载</button></div></div></div>
+    <div class="section"><div class="sectionTitle">应用版本</div><div class="card"><div class="row"><span>V10.173</span><button type="button" class="ghost" id="refreshSafeSpend">检查更新并重新加载</button></div></div></div>
   </section>
 </div>
 
@@ -4874,16 +4874,17 @@ function accounting(asOf=td()){
       );
       const netRelease=grossRelease-dailyDraw+N(batchOverrun.byDate[date]);
 
-      // Settle against the income that funded this daily living allowance.
-      // After a different income cycle opens, the former cycle's later
-      // consumption/release is reconciled with its savings at posting time.
+      // The entire signed remainder belongs to pocket, even when negative.
+      // Keep pre-migration postings stable to preserve reconciled history.
+      const legacySettlement=!!S.settings.pocketSettlementFrom&&date<S.settings.pocketSettlementFrom;
       const settledCycleId=livingSettlementBudgetOwner(t);
-      const belongsToClosedCycle=!!(
+      const belongsToClosedCycle=legacySettlement&&!!(
         settledCycleId&&activeCycleIncomeId&&settledCycleId!==activeCycleIncomeId
       );
+      let repaid=0;
       if(belongsToClosedCycle)saving+=netRelease;
-      // 当前周期的基础生活结余仍先补回本周期储蓄垫款，再进入零花钱。
-      const repaid=belongsToClosedCycle?0:creditPocket(netRelease);
+      else if(legacySettlement)repaid=creditPocket(netRelease);
+      else raw.safe+=netRelease;
       effects[t.id]={
         livingRelease:netRelease,
         closedCycleSavingAdjustment:belongsToClosedCycle?netRelease:0,
