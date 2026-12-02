@@ -1,4 +1,4 @@
-const CACHE = "safespend-v10-172-restore-actions";
+const CACHE = "safespend-v10-173-pocket-settlement";
 const ASSETS = [
   "./",
   "./index.html",
