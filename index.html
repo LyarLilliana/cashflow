@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-174";
+  const build="10-175";
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
   if("serviceWorker" in navigator){
@@ -1187,11 +1187,7 @@ input[type="date"]::-webkit-calendar-picker-indicator{
   opacity:0;
   cursor:pointer;
 }
-.editDateNav{display:grid;grid-template-columns:36px minmax(0,1fr) 36px;gap:4px;align-items:center;width:100%;min-width:0}
-.editDateNav input[type="date"]{width:100%;min-width:0;max-width:100%;box-sizing:border-box;font-size:12px;padding:0 3px;opacity:1;position:static;color:var(--text);text-align:center}
-.formGrid .editDateNav button,.editDateNav button{width:36px;min-width:0;height:46px;min-height:46px;padding:0;font-size:20px;line-height:1;border:1px solid var(--line);border-radius:12px;background:#fff;color:var(--accent)}
-.editDateNav button:disabled{opacity:.35}
-.editDateValue{font-size:11px;color:var(--muted);margin-top:4px;font-variant-numeric:tabular-nums}
+input[type="date"][data-date-enhanced="history"]{width:100%;min-width:0;max-width:100%;height:46px;min-height:46px;font-size:13px;padding:0 9px;opacity:1;position:static;color:var(--text);text-align:left}
 .dateFieldWrap:focus-within .dateVisual{
   border-color:#A6BFB6;
   box-shadow:0 0 0 3px rgba(47,111,94,.08);
@@ -2958,7 +2954,7 @@ details[open]>summary .savingsFoldChevron::before,
         <button class="danger" style="width:100%" id="resetAll">清空全部数据</button>
       </div>
     </div>
-    <div class="section"><div class="sectionTitle">应用版本</div><div class="card"><div class="row"><span>V10.174</span><button type="button" class="ghost" id="refreshSafeSpend">检查更新并重新加载</button></div></div></div>
+    <div class="section"><div class="sectionTitle">应用版本</div><div class="card"><div class="row"><span>V10.175</span><button type="button" class="ghost" id="refreshSafeSpend">检查更新并重新加载</button></div></div></div>
   </section>
 </div>
 
@@ -8238,18 +8234,27 @@ function changePocketCyclePlan(id){
   readView(()=>renderNow());
 }
 function pocketPeriodNet(start,end,effects,rows=cycleIncomeRows()){
-  // The chosen plan sets the reporting window, not a separate pocket account.
-  // Each receipt closes the preceding ledger segment. A reset settles the old
-  // signed balance; a carry embeds that balance in the successor snapshot.
-  // Summing the historical snapshots would revive closed debt or savings.
+  // A plan defines a reporting window, independent of the ledger's receipt
+  // handovers. Keep all signed pocket movements inside that window.
   const asOf=end<td()?end:td();
   if(!start||start>asOf)return 0;
   const cutoff=addDays(asOf,1);
-  const latest=rows.filter(t=>t.date>=start&&t.date<cutoff).slice(-1)[0];
-  if(!latest)return 0;
-  // The latest snapshot already includes any legitimate carry and all posted
-  // income, spending, daily living releases and transfers in its segment.
-  return Math.round(N(cyclePocketSnapshot(latest,effects,cutoff).pocketBalance)*100)/100;
+  const periodRows=rows.filter(t=>t.date>=start&&t.date<cutoff);
+  let net=0;
+  for(let i=0;i<periodRows.length;i++){
+    const t=periodRows[i];
+    const snap=cyclePocketSnapshot(t,effects,cutoff);
+    net+=N(snap.pocketBalance);
+    // Carry is already represented by the previous segment's balance.
+    // Preserve explicit carry from before the selected window at its opening.
+    if(i>0)net-=N(snap.pocketCarry);
+    // Deduct actual automatic transfers to ordinary savings exactly once.
+    // A reset of a negative balance is not a receipt or a refund: its
+    // historical deficit stays in this reporting window until it ends.
+    if(i+1<periodRows.length)
+      net-=Math.max(0,N(effects?.["cycleclose_"+t.id]?.cycleCloseSaving));
+  }
+  return Math.round(net*100)/100;
 }
 function currentPocketView(actual,effects){
   refreshPocketCycleSelect();
@@ -15021,7 +15026,7 @@ syncSheetBackgroundScroll();
 
 
 function syncOneDateDisplay(input){
-  if(input?.dataset.dateEnhanced==="history"){const nav=input.closest(".editDateNav");const v=nav?.nextElementSibling;if(v?.classList.contains("editDateValue"))v.textContent=input.value||"请选择日期";const buttons=nav?.querySelectorAll("button");if(buttons?.length===2){buttons[0].disabled=!!(input.min&&input.value<=input.min);buttons[1].disabled=!!(input.max&&input.value>=input.max);}return;}
+  if(input?.dataset.dateEnhanced==="history")return;
   const wrap=input?.closest(".dateFieldWrap");
   const visual=wrap?.querySelector(".dateVisual");
   if(!visual)return;
@@ -15030,7 +15035,7 @@ function syncOneDateDisplay(input){
   wrap.classList.toggle("empty",!input.value);
 }
 function syncDateDisplays(root=document){
-  root.querySelectorAll('.dateFieldWrap input[type="date"],.editDateNav input[type="date"]').forEach(syncOneDateDisplay);
+  root.querySelectorAll('.dateFieldWrap input[type="date"]').forEach(syncOneDateDisplay);
 }
 let dateSyncFrame=0;
 const dateSyncRoots=new Set();
@@ -15044,20 +15049,10 @@ function queueDateDisplays(root){
   });
 }
 function enhanceEditableHistoryDates(root){
+  // Keep the real native date picker visible and directly tappable.
+  // Mark it so the iOS general enhancer does not overlay a second control.
   root.querySelectorAll('input[type="date"]').forEach(input=>{
-    if(input.dataset.dateEnhanced==="history")return;
     input.dataset.dateEnhanced="history";
-    const parent=input.parentNode;
-    const nav=document.createElement("div");nav.className="editDateNav";
-    const prev=document.createElement("button"),next=document.createElement("button"),value=document.createElement("div");
-    prev.type=next.type="button";prev.textContent="‹";next.textContent="›";
-    prev.setAttribute("aria-label","前一天");next.setAttribute("aria-label","后一天");
-    value.className="editDateValue";
-    parent.insertBefore(nav,input);nav.append(prev,input,next);parent.insertBefore(value,nav.nextSibling);
-    const sync=()=>syncOneDateDisplay(input);
-    const move=delta=>{const d=addDays(input.value||td(),delta);if((input.min&&d<input.min)||(input.max&&d>input.max))return;input.value=d;input.dispatchEvent(new Event("change",{bubbles:true}));sync();};
-    prev.addEventListener("click",()=>move(-1));next.addEventListener("click",()=>move(1));
-    input.addEventListener("input",sync);input.addEventListener("change",sync);sync();
   });
 }
 document.getElementById("refreshSafeSpend").onclick=()=>{const url=new URL(location.href);url.searchParams.set("refresh",String(Date.now()));location.replace(url.href);};

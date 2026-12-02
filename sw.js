@@ -1,4 +1,4 @@
-const CACHE = "safespend-v10-174-pocket-handover";
+const CACHE = "safespend-v10-175-period-net-native-date";
 const ASSETS = [
   "./",
   "./index.html",
