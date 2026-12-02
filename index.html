@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-177";
+  const build="10-178";
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
   if("serviceWorker" in navigator){
@@ -2981,7 +2981,7 @@ details[open]>summary .savingsFoldChevron::before,
         <button class="danger" style="width:100%" id="resetAll">清空全部数据</button>
       </div>
     </div>
-    <div class="section"><div class="sectionTitle">应用版本</div><div class="card"><div class="row settingsVersionRow"><span>V10.177</span><button type="button" class="ghost" id="refreshSafeSpend">检查更新并重新加载</button></div></div></div>
+    <div class="section"><div class="sectionTitle">应用版本</div><div class="card"><div class="row settingsVersionRow"><span>V10.178</span><button type="button" class="ghost" id="refreshSafeSpend">检查更新并重新加载</button></div></div></div>
   </section>
 </div>
 
@@ -4366,6 +4366,31 @@ function cyclePocketSnapshot(incomeTx,postedEffectsOverride=null,beforeExclusive
   };
 }
 
+// Use the incoming plan's previous actual receipt as the closing reporting
+// window. Intervening recurring receipts must not hide earlier pocket deficits.
+// Exclude the incoming receipt itself and subtract already-posted sweeps/carry
+// exactly once. Keep the original individual snapshot for explicit carry mode.
+function closingPocketPeriodNet(source,nextIncome,effects,date,stamp,signed){
+  if(!source||!nextIncome?.planId)return signed;
+  const rows=cycleIncomeRows();
+  const nextIndex=rows.findIndex(r=>r.id===nextIncome.id);
+  const sourceIndex=rows.findIndex(r=>r.id===source.id);
+  if(nextIndex<0||sourceIndex<0||sourceIndex>=nextIndex)return signed;
+  let prior=-1;
+  for(let i=nextIndex-1;i>=0;i--){if(rows[i].planId===nextIncome.planId){prior=i;break;}}
+  const start=prior>=0?prior:sourceIndex;
+  if(start>=sourceIndex)return signed;
+  let net=0;
+  for(let i=start;i<=sourceIndex;i++){
+    const row=rows[i];
+    const snap=cyclePocketSnapshot(row,effects,date,stamp);
+    net+=N(snap.pocketBalance);
+    if(i>start)net-=N(snap.pocketCarry);
+    if(i<sourceIndex)net-=Math.max(0,N(effects["cycleclose_"+row.id]?.cycleCloseSaving));
+  }
+  return Math.round(net*100)/100;
+}
+
 function virtualCycleCloseEvents(){
   // Close the previous cycle just before the next recurring receipt, regardless of plan.
   return cycleIncomeRows().flatMap(incomeTx=>{
@@ -4833,18 +4858,26 @@ function accounting(asOf=td()){
       return;
     }
     if(t.type==="cycle_close_saving"){
-      // Sweep the closing income plan alone; preserve other open plan pockets.
       const source=S.tx.find(x=>x.id===t.sourceIncomeId);
       const signed=source?N(cyclePocketSnapshot(source,effects,t.date,t._sortStamp??null).pocketBalance):0;
       const nextIncome=S.tx.find(x=>x.id===t.nextIncomeId);
-      const amount=nextIncome?.pocketRollover==="carry"?0:
-        Math.min(Math.max(0,signed),Math.max(0,N(raw.safe)));
+      const carry=nextIncome?.pocketRollover==="carry";
+      const modern=!S.settings.pocketSettlementFrom||t.date>=S.settings.pocketSettlementFrom;
+      const net=modern?closingPocketPeriodNet(source,nextIncome,effects,t.date,t._sortStamp??null,signed):signed;
+      // The closing segment can contribute only real positive cash, and
+      // earlier deficits within the same plan window must be offset first.
+      const candidate=carry?0:Math.min(Math.max(0,signed),Math.max(0,N(raw.safe)));
+      const amount=Math.min(candidate,Math.max(0,net));
+      const absorbed=Math.max(0,candidate-amount);
       const historicalShortfall=Math.max(0,-signed);
-      raw.safe-=amount;
+      // Absorbed pocket surplus is budget reconciliation, not a savings
+      // transfer or a payment-channel movement.
+      raw.safe-=candidate;
       saving+=amount;
       effects[t.id]={
         cycleCloseSaving:amount,cycleCloseUncovered:historicalShortfall,
-        cycleCloseSourceBalance:signed
+        cycleCloseSourceBalance:signed,cycleClosePeriodBalance:net,
+        cycleClosePocketOffset:absorbed
       };
       return;
     }
