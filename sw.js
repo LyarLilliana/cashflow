@@ -1,4 +1,4 @@
-const CACHE = "safespend-v10-176-hide-living-wallet-note";
+const CACHE = "safespend-v10-177-form-layout";
 const ASSETS = [
   "./",
   "./index.html",

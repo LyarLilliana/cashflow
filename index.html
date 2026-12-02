@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-176";
+  const build="10-177";
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
   if("serviceWorker" in navigator){
@@ -171,6 +171,20 @@ button{touch-action:manipulation}
 .sectionToggle:active{background:#ECEFEA;transform:scale(.98)}
 .section.collapsed .sectionHeader{margin-bottom:0}
 .sectionBody[hidden]{display:none!important}
+/* Settings only: compact, consistent controls without changing the main tabs. */
+#settings > .section{margin-top:12px}
+#settings .sectionHeader{margin-bottom:6px;gap:8px}
+#settings .sectionTitle{font-size:14px}
+#settings .sectionToggle{padding:4px 9px;font-size:10px}
+#settings .section.collapsed .sectionHeader{margin-bottom:0}
+#settings .card{padding:11px 12px;border-radius:16px}
+#settings .quick{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+#settings .card button{min-width:0;min-height:40px;padding:8px 10px;border-radius:11px;font-size:13px;line-height:1.35}
+#settings .settingsDataCard{display:grid;gap:8px}
+#settings .settingsImport{box-sizing:border-box;display:flex;align-items:center;justify-content:center;margin:0;min-height:40px;padding:8px 10px;border:1px solid var(--line);border-radius:11px;font-size:13px;font-weight:700;color:var(--text);cursor:pointer;background:#fff}
+#settings .settingsVersionRow{align-items:center;gap:10px}
+#settings .settingsVersionRow span{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+#settings .settingsVersionRow button{min-height:34px;font-size:11.5px;white-space:nowrap}
 
 .historyFilter{padding:12px}
 .historyFilterGrid{
@@ -1187,7 +1201,21 @@ input[type="date"]::-webkit-calendar-picker-indicator{
   opacity:0;
   cursor:pointer;
 }
-input[type="date"][data-date-enhanced="history"]{width:100%;min-width:0;max-width:100%;height:46px;min-height:46px;font-size:13px;padding:0 9px;opacity:1;position:static;color:var(--text);text-align:left}
+/* Constrain native iOS date controls to their grid cell. The actual
+   picker remains the interactive layer; no extra date navigation. */
+#editTxFields .formGrid > div{min-width:0;max-width:100%;box-sizing:border-box}
+#editTxFields .dateFieldWrap{width:100%;max-width:100%;min-width:0;overflow:hidden;border-radius:14px}
+#editTxFields .dateFieldWrap .dateVisual{font-size:13px;white-space:nowrap;overflow:hidden}
+#editTxFields .dateFieldWrap input[type="date"]{-webkit-appearance:none;appearance:none;display:block;box-sizing:border-box;inset:0;width:100%;max-width:100%;min-width:0;margin:0;padding:0;border:0;opacity:0}
+#editTxFields input[type="date"]:not([data-date-enhanced="1"]){-webkit-appearance:none;appearance:none;box-sizing:border-box;width:100%;min-width:0;max-width:100%;padding:0 9px;font-size:13px}
+#editTxFields .editIncomeGrid{gap:10px}
+#editTxFields .editIncomeGrid label{margin-bottom:5px}
+#editTxFields .editIncomeGrid select{font-size:14px;padding-left:10px;padding-right:24px;text-overflow:ellipsis}
+#editTxFields .editIncomeGrid.hasSavingDestination .walletField{grid-column:1/-1}
+#editTxFields .editIncomeGrid ~ .subCard{padding:11px 12px;margin-top:8px}
+#editTxFields .editIncomeGrid ~ .subCard .incomeDeductionRow{margin-bottom:4px}
+#editTxFields .editIncomeGrid ~ .subCard .incomeDeductionToggle{min-height:28px;margin-bottom:0;padding:2px 3px}
+#editTxFields .editIncomeGrid ~ .subCard .meta{line-height:1.5}
 .dateFieldWrap:focus-within .dateVisual{
   border-color:#A6BFB6;
   box-shadow:0 0 0 3px rgba(47,111,94,.08);
@@ -2945,16 +2973,15 @@ details[open]>summary .savingsFoldChevron::before,
     </div>
     <div class="section">
       <div class="sectionTitle">数据</div>
-      <div class="card">
-        <label class="ghost" style="display:block;text-align:center;border:1px solid var(--line);border-radius:15px;padding:13px;font-size:14px;font-weight:700;color:var(--text);cursor:pointer">
+      <div class="card settingsDataCard">
+        <label class="settingsImport">
           导入 JSON 备份
           <input id="importFile" type="file" accept="application/json" style="display:none">
         </label>
-        <div style="height:10px"></div>
         <button class="danger" style="width:100%" id="resetAll">清空全部数据</button>
       </div>
     </div>
-    <div class="section"><div class="sectionTitle">应用版本</div><div class="card"><div class="row"><span>V10.176</span><button type="button" class="ghost" id="refreshSafeSpend">检查更新并重新加载</button></div></div></div>
+    <div class="section"><div class="sectionTitle">应用版本</div><div class="card"><div class="row settingsVersionRow"><span>V10.177</span><button type="button" class="ghost" id="refreshSafeSpend">检查更新并重新加载</button></div></div></div>
   </section>
 </div>
 
@@ -4375,6 +4402,7 @@ function refreshIncomeSavingDestination(edit=false,tx=null){
   if(!row||!select||!field)return;
   const amount=Math.max(0,N(field.value));
   row.style.display=amount>.005?"":"none";
+  if(edit)row.closest(".editIncomeGrid")?.classList.toggle("hasSavingDestination",amount>.005);
   const prior=select.value||((edit&&tx)?incomeSavingTargetFromTx(tx):"ordinary");
   const options=incomeSavingTargetOptions();
   if(select.dataset.optionsMarkup!==options){
@@ -13648,7 +13676,7 @@ function openTxEditRead(id){
   if(t.type==="income"){
     editTxTitle.textContent="修改这笔收入";
     editTxFields.innerHTML=`
-      <div class="formGrid">
+      <div class="formGrid editIncomeGrid">
         <div><label>对应收入计划</label><select id="editIncomePlan">${txIncomePlanOptions(t)}</select></div>
         <div><label>到账金额</label><input id="editIncomeAmount" inputmode="decimal" type="number" min="0.01" step="0.01" value="${N(t.amount)}"></div>
         <div id="editIncomeDateRow"><label>到账日期</label>
@@ -14083,8 +14111,7 @@ function openTxEditRead(id){
   }
 
   Wallets.injectEditor(t);
-  // History date fields use visible native inputs and day-step controls.
-  enhanceEditableHistoryDates(editTxFields);
+  // The same clipped native-picker layer as the other iOS forms.
   enhanceDateInputs();
   syncDateDisplays();
   editTxSheet.classList.add("show");
@@ -15026,7 +15053,6 @@ syncSheetBackgroundScroll();
 
 
 function syncOneDateDisplay(input){
-  if(input?.dataset.dateEnhanced==="history")return;
   const wrap=input?.closest(".dateFieldWrap");
   const visual=wrap?.querySelector(".dateVisual");
   if(!visual)return;
@@ -15048,13 +15074,6 @@ function queueDateDisplays(root){
     dateSyncRoots.clear();
   });
 }
-function enhanceEditableHistoryDates(root){
-  // Keep the real native date picker visible and directly tappable.
-  // Mark it so the iOS general enhancer does not overlay a second control.
-  root.querySelectorAll('input[type="date"]').forEach(input=>{
-    input.dataset.dateEnhanced="history";
-  });
-}
 document.getElementById("refreshSafeSpend").onclick=()=>{const url=new URL(location.href);url.searchParams.set("refresh",String(Date.now()));location.replace(url.href);};
 function enhanceDateInputs(){
   const ua=navigator.userAgent||"";
@@ -15065,14 +15084,13 @@ function enhanceDateInputs(){
   // so tapping/filling/selecting a date remains fully reliable.
   if(!isIOS){
     document.querySelectorAll('input[type="date"]').forEach(input=>{
-      if(input.dataset.dateEnhanced==="history")return;
       input.dataset.dateEnhanced="native";
     });
     return;
   }
 
   document.querySelectorAll('input[type="date"]').forEach(input=>{
-    if(input.dataset.dateEnhanced==="1"||input.dataset.dateEnhanced==="history")return;
+    if(input.dataset.dateEnhanced==="1")return;
     input.dataset.dateEnhanced="1";
 
     const parent=input.parentNode;
