@@ -1,4 +1,4 @@
-const CACHE = "safespend-v10-175-period-net-native-date";
+const CACHE = "safespend-v10-176-hide-living-wallet-note";
 const ASSETS = [
   "./",
   "./index.html",
@@ -6,7 +6,7 @@ const ASSETS = [
   "./project-transfer.js?v=10-154",
   "./project-wallet.js?v=10-154",
   "./project-savings.js?v=10-163",
-  "./wallet-accounts.js?v=10-165",
+  "./wallet-accounts.js?v=10-176",
   "./aa.js",
   "./manifest.webmanifest",
   "./apple-touch-icon.png",
