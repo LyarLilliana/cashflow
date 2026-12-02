@@ -1,4 +1,4 @@
-const CACHE = "safespend-v10-177-form-layout";
+const CACHE = "safespend-v10-178-cycle-net-sweep";
 const ASSETS = [
   "./",
   "./index.html",
