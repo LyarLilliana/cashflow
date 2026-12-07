@@ -1,7 +1,6 @@
-const CACHE = "safespend-v10-179-living-short-payment-r2";
+const BUILD = "10-180";
+const CACHE = "safespend-v10-180-update-integrity";
 const ASSETS = [
-  "./",
-  "./index.html",
   "./credit.js?v=10-154",
   "./project-transfer.js?v=10-154",
   "./project-wallet.js?v=10-154",
@@ -21,11 +20,19 @@ const explicitRefresh = url => url.searchParams.has("refresh");
 
 self.addEventListener("install", event => {
   // Publish a complete version only after all its assets have been fetched.
-  event.waitUntil(
-    caches.open(CACHE)
-      .then(cache => cache.addAll(ASSETS.map(url => new Request(url,{cache:"reload"}))))
-      .then(() => self.skipWaiting())
-  );
+  event.waitUntil((async()=>{
+    const cache=await caches.open(CACHE);
+    const fresh=new URL(INDEX.href);
+    fresh.searchParams.set("refresh",BUILD+"-"+Date.now());
+    const response=await fetch(fresh.href,{cache:"no-store"});
+    if(!response.ok)throw new Error("App document download failed");
+    const html=await response.clone().text();
+    if(!html.includes('const build="'+BUILD+'";'))throw new Error("App deployment versions do not match");
+    await cache.addAll(ASSETS.map(url=>new Request(url,{cache:"reload"})));
+    await cache.put(INDEX.href,response.clone());
+    await cache.put(ROOT.href,response);
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener("activate", event => {
@@ -58,7 +65,17 @@ self.addEventListener("fetch", event => {
     if (cached && !manualRefresh) return cached;
     try {
       const response = await fetch(request, manualRefresh ? {cache:"no-store"} : undefined);
-      if (response.ok) return response;
+      if (response.ok) {
+        if(navigation&&manualRefresh){
+          const html=await response.clone().text();
+          // Cache only a document compatible with this worker's asset set.
+          if(html.includes('const build="'+BUILD+'";')){
+            await cache.put(INDEX.href,response.clone());
+            await cache.put(ROOT.href,response.clone());
+          }
+        }
+        return response;
+      }
       return cached || response;
     } catch (error) {
       // Only a navigation can receive an HTML fallback.

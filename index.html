@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-179";
+  const build="10-180";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -15212,7 +15212,21 @@ function queueDateDisplays(root){
   });
 }
 document.getElementById("safeSpendVersion").textContent="V"+window.safeSpendBuild.replace("-",".");
-document.getElementById("refreshSafeSpend").onclick=()=>{const url=new URL(location.href);url.searchParams.set("refresh",String(Date.now()));location.replace(url.href);};
+document.getElementById("refreshSafeSpend").onclick=async()=>{
+  const button=document.getElementById("refreshSafeSpend");
+  if(button.disabled)return;
+  button.disabled=true;
+  button.textContent="正在检查更新…";
+  try{
+    if("serviceWorker" in navigator){
+      const reg=await navigator.serviceWorker.getRegistration();
+      if(reg)await Promise.race([reg.update().catch(()=>{}),new Promise(resolve=>setTimeout(resolve,1800))]);
+    }
+  }catch(_){}
+  const url=new URL("./index.html",location.href);
+  url.searchParams.set("refresh",String(Date.now()));
+  location.replace(url.href);
+};
 function enhanceDateInputs(){
   const ua=navigator.userAgent||"";
   const isIOS=/iPhone|iPad|iPod/i.test(ua);
