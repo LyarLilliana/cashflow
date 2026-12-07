@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-178";
+  const build="10-179";
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
   if("serviceWorker" in navigator){
@@ -3278,8 +3278,9 @@ details[open]>summary .savingsFoldChevron::before,
       <div class="formGrid one">
         <div>
           <label>今天另外用于基础生活的金额</label>
-          <input id="livingActualSpent" inputmode="decimal" type="number" min="0" value="0">
+          <input id="livingActualSpent" inputmode="decimal" type="number" min="0" step="0.01" value="0">
         </div>
+        <div id="livingPayFields"></div>
       </div>
 
       <div class="explain">
@@ -4296,7 +4297,7 @@ function cyclePocketSnapshot(incomeTx,postedEffectsOverride=null,beforeExclusive
   // 当天已经替日常支出承担的金额留在基础生活池中，避免再次回流造成重复计算。
   const livingRelease=sm(settlements,t=>{
     const date=t.coveredDate||t.date||"";
-    const grossRelease=N(t.allowance)-livingSettlementEffectiveActual(t);
+    const grossRelease=N(t.allowance)-livingSettlementBudgetActual(t);
     const dailyDraw=Math.min(
       Math.max(0,grossRelease),
       Math.max(0,N(dailyLivingCover.byDate[date]))
@@ -4924,7 +4925,7 @@ function accounting(asOf=td()){
     if(t.type==="living_settlement"){
       const allowance=N(t.allowance),actual=livingSettlementEffectiveActual(t);
       const date=t.coveredDate||t.date||"";
-      const grossRelease=allowance-actual;
+      const grossRelease=allowance-livingSettlementBudgetActual(t);
       const dailyDraw=Math.min(
         Math.max(0,grossRelease),
         Math.max(0,N(dailyLivingCover.byDate[date]))
@@ -5637,6 +5638,19 @@ function livingSettlementManualActual(t){
   if(!t)return 0;
   return Math.max(0,N(t.manualActualSpent!==undefined?t.manualActualSpent:t.actualSpent));
 }
+function livingLinkedPayment(t){
+  return t?.livingShortSpendId?S.tx.find(x=>x.id===t.livingShortSpendId&&x.type==="short_spend"):null;
+}
+function livingPaymentOwner(id){
+  return S.tx.find(t=>t.type==="living_settlement"&&t.livingShortSpendId===id);
+}
+function livingSettlementShortPaid(t){
+  const p=livingLinkedPayment(t);
+  return p?Math.min(livingSettlementManualActual(t),Math.max(0,N(p.amount))):0;
+}
+function livingSettlementBudgetActual(t){
+  return livingSettlementEffectiveActual(t)-livingSettlementShortPaid(t);
+}
 function livingSettlementEffectiveActual(t){
   if(!t)return 0;
   const date=t.coveredDate||t.date||"";
@@ -5664,9 +5678,9 @@ function dailyExpenseMatchesFundedLivingCycle(t,info){
     ?(settlement?livingSettlementBudgetOwner(settlement):cycleIncomeIdForDate(t.date)):info.incomeId;
   return !boundCycleId||boundCycleId===budgetOwner;
 }
-function livingSettlementPreviewForDate(date,allowance,manual){
+function livingSettlementPreviewForDate(date,allowance,manual,shortPaid=0){
   const batch=livingBatchShareForDate(date);
-  const gross=N(allowance)-batch-N(manual);
+  const gross=N(allowance)-batch-N(manual)+N(shortPaid);
   const reserveUsage=lightPlanReserveUsageMap().byExpense;
   const dayInfo=dailyLivingBudgetInfo(date);
   const eligible=sm(S.tx.filter(t=>
@@ -5691,7 +5705,7 @@ function livingSettlementTotalUsed(t){
 }
 function livingSettlementRemaining(t){
   if(!t)return 0;
-  return N(t.allowance)-livingSettlementTotalUsed(t)+N(livingBatchOverrunMap().byDate[t.coveredDate||t.date]);
+  return N(t.allowance)-livingSettlementTotalUsed(t)+livingSettlementShortPaid(t)+N(livingBatchOverrunMap().byDate[t.coveredDate||t.date]);
 }
 function syncLivingSettlementTotals(){
   let changed=false;
@@ -5883,7 +5897,7 @@ function dailyExpenseLivingCoverMap(onlyDate=""){
         remaining=0;
       }else{
         const explicitLiving=settlement
-          ?livingSettlementEffectiveActual(settlement)
+          ?livingSettlementBudgetActual(settlement)
           :livingBatchShareForDate(date);
         remaining=Math.max(0,N(info.allowance)-N(explicitLiving));
       }
@@ -5911,7 +5925,7 @@ function dailyLivingAvailableForNewExpense(date=td()){
 
   const settlement=livingSettlementForDate(date);
   const explicitLiving=settlement
-    ?livingSettlementEffectiveActual(settlement)
+    ?livingSettlementBudgetActual(settlement)
     :livingBatchShareForDate(date);
   const gross=Math.max(0,N(info.allowance)-N(explicitLiving));
   const used=N(dailyExpenseLivingCoverMap().byDate[date]);
@@ -7855,7 +7869,7 @@ function txHtml(t,del=false,edit=false,effects=null){
   if(t.type==="living_settlement"){
     const actual=livingSettlementTotalUsed(t);
     const batch=livingBatchShareForDate(t.coveredDate||t.date);
-    const release=N(t.allowance)-actual+N(livingBatchOverrunMap().byDate[t.coveredDate||t.date]);
+    const release=livingSettlementRemaining(t);
     const title=t.autoSettled
       ?"基础生活按计划自动结算"
       :release>0
@@ -7868,7 +7882,7 @@ function txHtml(t,del=false,edit=false,effects=null){
     const settlementMeta=t.autoSettled
       ?`${t.coveredDate||t.date} · 今日预留 ${M(t.allowance)}${batchMeta}${autoMeta}`
       :`${t.coveredDate||t.date} · 今日预留 ${M(t.allowance)} · 合计 ${M(actual)}${batchMeta}`;
-    return `<div class="item"><div class="txRow"><div class="txLeft"><div class="name">${title}</div><div class="meta">${settlementMeta}${Wallets.inlineTag(t)}</div></div><div class="txRight"><div class="txAmount ${release<0?"neg":release>0?"pos":"txMuted"}">${release>0?"+":""}${M(release)}</div>${txButtons(t,del,edit)}</div></div></div>`;
+    return `<div class="item"><div class="txRow"><div class="txLeft"><div class="name">${title}</div><div class="meta">${settlementMeta}${livingLinkedPayment(t)?` · ${esc(shortSavingsAccountLabel(livingLinkedPayment(t).shortAccountId))} 支付 ${M(livingSettlementShortPaid(t))}`:Wallets.inlineTag(t)}</div></div><div class="txRight"><div class="txAmount ${release<0?"neg":release>0?"pos":"txMuted"}">${release>0?"+":""}${M(release)}</div>${txButtons(t,del,edit)}</div></div></div>`;
   }
   if(t.type==="living_batch"){
     const coverage=livingBatchCoverage(t);
@@ -11257,6 +11271,7 @@ function deleteShortBalanceAdjustment(id,alreadyConfirmed=false){
 function deleteShortRecord(id,alreadyConfirmed=false){
   const t=S.tx.find(x=>x.id===id);
   if(!t||!["short_transfer","short_interest","short_spend"].includes(t.type))return;
+  if(livingPaymentOwner(id))return msg("请先撤销对应基础生活结算，再删除付款流水");
   if(!alreadyConfirmed&&!confirm("删除这笔短期储蓄记录？"))return;
   if(t.shortInternalTransferId){
     const pair=S.tx.filter(x=>x.shortInternalTransferId===t.shortInternalTransferId);
@@ -11438,6 +11453,7 @@ function actualSpendingDate(t){
 function actualSpendingAmount(t){
   if(!t)return 0;
   if(t.type==="credit_repayment")return Math.max(0,N(t.fee));
+  if(t.type==="short_spend"&&livingPaymentOwner(t.id))return 0;
   if(t.type==="expense"||t.type==="short_spend"){
     if(t.aaKind==="advance"){
       const aa=(S.aaEntries||[]).find(a=>a.id===t.aaId);
@@ -12390,6 +12406,76 @@ function showLivingPanel(mode="today"){
   }
 }
 
+// A manual living purchase can be funded directly by a locked savings
+// account. The short_spend is the sole physical debit; the settlement
+// classifies that payment and releases the unused ordinary living reserve.
+function livingPayFieldSetup(prefix,t,date,amountId,walletId,onChange){
+  const root=document.getElementById(prefix+"PayFields");
+  if(!root)return;
+  const old=livingLinkedPayment(t);
+  const accounts=activeShortAccounts().slice();
+  if(old&&!accounts.some(a=>a.id===old.shortAccountId))
+    accounts.push({id:old.shortAccountId,name:shortSavingsAccountLabel(old.shortAccountId)});
+  root.innerHTML='<label>实际支付来源</label><select id="'+prefix+'PaySource"><option value="">常规支付账户</option>'+
+    accounts.map(a=>'<option value="'+esc(a.id)+'">'+esc(a.name)+' · 短期储蓄</option>').join("")+
+    '</select><div id="'+prefix+'PayLinkRow" style="margin-top:8px"><label>零钱通等储蓄付款流水</label><select id="'+prefix+'PayLink"></select><div class="note" id="'+prefix+'PayHint"></div></div>';
+  const source=document.getElementById(prefix+"PaySource"),link=document.getElementById(prefix+"PayLink");
+  source.value=old?.shortAccountId||"";
+  const refresh=()=>{
+    const amount=Math.max(0,N(document.getElementById(amountId)?.value));
+    const prev=link.value||old?.id||"";
+    const choices=S.tx.filter(x=>x.type==="short_spend"&&x.shortAccountId===source.value&&x.date===date
+      &&Math.abs(N(x.amount)-amount)<0.005&&(!livingPaymentOwner(x.id)||livingPaymentOwner(x.id)?.id===t?.id));
+    // Existing exact payments are offered explicitly, never silently debited again.
+    link.innerHTML='<option value="__new__">'+(old?.livingGenerated?"新建或更新本次储蓄扣款":"新增储蓄扣款")+'</option>'+
+      choices.map(x=>'<option value="'+esc(x.id)+'">关联已有 '+M(x.amount)+(x.note?' · '+esc(x.note):'')+'</option>').join("");
+    link.value=choices.some(x=>x.id===prev)?prev:(choices.length===1?choices[0].id:"__new__");
+    document.getElementById(prefix+"PayLinkRow").style.display=source.value&&amount>0.005?"":"none";
+    const w=document.getElementById(walletId)?.closest(".walletField");
+    if(w)w.style.display=!source.value&&amount>0.005?"":"none";
+    document.getElementById(prefix+"PayHint").textContent=link.value==="__new__"
+      ?'确认后从所选储蓄账户扣除整笔金额，释放未使用的基础生活预留。'
+      :'关联已有支出，本次结算只更新预算和分类，账户余额保持原状。';
+    if(onChange)onChange();
+  };
+  source.onchange=()=>{link.value="";refresh();};
+  link.onchange=()=>{document.getElementById(prefix+"PayHint").textContent=link.value==="__new__"?"确认后新增储蓄扣款。":"关联已有支出，避免重复扣款。";};
+  document.getElementById(amountId).oninput=refresh;
+  refresh();
+}
+function livingPaySource(prefix){return document.getElementById(prefix+"PaySource")?.value||"";}
+function applyLivingPayment(t,prefix,manual,date){
+  const source=manual>0.005?livingPaySource(prefix):"";
+  const selected=document.getElementById(prefix+"PayLink")?.value||"__new__";
+  const old=livingLinkedPayment(t);
+  const snapshot=S.tx;
+  let next=S.tx.slice(), payment=null;
+  if(source){
+    if(!activeShortAccounts().some(a=>a.id===source)&&old?.shortAccountId!==source)return "请选择有效的储蓄账户";
+    if(selected!=="__new__"){
+      payment=S.tx.find(x=>x.id===selected&&x.type==="short_spend"&&x.shortAccountId===source&&x.date===date&&Math.abs(N(x.amount)-manual)<0.005);
+      if(!payment||(livingPaymentOwner(payment.id)&&livingPaymentOwner(payment.id)?.id!==t.id))return "已有支付流水金额或归属已变化，请重新选择";
+    }else if(old?.livingGenerated){
+      payment={...old,shortAccountId:source,amount:manual,date};
+      next=next.filter(x=>x.id!==old.id);next.push(payment);
+    }else{
+      if(old)return "请保留原关联流水，或先撤销结算再重新选择支付来源";
+      payment={id:"shliving"+Date.now(),type:"short_spend",date,shortAccountId:source,amount:manual,note:"基础生活支付",livingGenerated:true};
+      next.push(payment);
+    }
+  }
+  if(old&&old.id!==payment?.id){
+    if(!old.livingGenerated)return "原支付流水已关联，请先撤销结算再重新选择来源";
+    next=next.filter(x=>x.id!==old.id);
+  }
+  S.tx=next;
+  const affected=[...new Set([source,old?.shortAccountId].filter(Boolean))];
+  if(affected.some(id=>!shortLedgerValid(id))){S.tx=snapshot;return "所选储蓄账户扣款后余额不足，请核对金额";}
+  if(payment){t.livingShortSpendId=payment.id;t.walletAccountId="";}
+  else delete t.livingShortSpendId;
+  invalidateCalculationScope();
+  return "";
+}
 function openLivingSettlement(){return readView(()=>openLivingSettlementRead());}
 function openLivingSettlementRead(){
   const info=dailyLivingBudgetInfo(td());
@@ -12415,6 +12501,7 @@ function openLivingSettlementRead(){
 
     livingActualSpent.value=0;
     livingActualSpent.disabled=true;
+    document.getElementById("livingPayFields").hidden=true;
     saveLivingSettlement.disabled=true;
     saveLivingSettlement.textContent="等待收入到账";
 
@@ -12435,6 +12522,7 @@ function openLivingSettlementRead(){
   }
 
   livingActualSpent.disabled=false;
+  document.getElementById("livingPayFields").hidden=false;
   saveLivingSettlement.disabled=false;
   saveLivingSettlement.textContent="确认结算";
 
@@ -12458,7 +12546,7 @@ function openLivingSettlementRead(){
   livingSettleMeta.textContent=existing
     ?`${td()} · 已结算，可重新修改 · 原始预留 ${M(allowance)}${sourceText?" · 已扣 "+sourceText:""}`
     :`${td()} · 原始预留 ${M(allowance)}${sourceText?" · 已扣 "+sourceText:""}`;
-  recalcLivingSettlement();
+  livingPayFieldSetup("living",existing,td(),"livingActualSpent","wallet_living",recalcLivingSettlement);
   showLivingPanel("today");
   livingSheet.classList.add("show");
 }
@@ -12474,8 +12562,9 @@ function recalcLivingSettlementRead(){
   // Only an additional manual purchase requires a payment-channel debit.
   const paymentSelect=document.getElementById("wallet_living");
   const paymentRow=paymentSelect?.closest(".walletField");
-  if(paymentRow)paymentRow.style.display=manual>0.005?"":"none";
-  const {dailyDraw,net:release}=livingSettlementPreviewForDate(td(),allowance,manual);
+  const shortPaid=livingPaySource("living")?manual:0;
+  if(paymentRow)paymentRow.style.display=manual>0.005&&!shortPaid?"":"none";
+  const {dailyDraw,net:release}=livingSettlementPreviewForDate(td(),allowance,manual,shortPaid);
 
   paintLivingDifference("livingAllowanceLabel","livingAllowance",livingDisplayDifference(td()),"今日基础生活");
   livingSumAllowance.textContent=M(allowance);
@@ -12486,7 +12575,7 @@ function recalcLivingSettlementRead(){
   paintLivingDifference("livingAllowanceLabel","livingAllowance",allowance-batch-manual-dailyDraw,"今日基础生活");
 
   if(release>=0){
-    livingReleaseLabel.textContent="结算后转入零花钱";
+    livingReleaseLabel.textContent=shortPaid?"储蓄支付 · 原预留释放至零花钱":"结算后转入零花钱";
     livingReleaseAmount.textContent="+"+M(release);
     livingReleaseAmount.style.color="var(--accent)";
   }else{
@@ -12506,9 +12595,12 @@ saveLivingSettlement.onclick=()=>{
   const batch=livingBatchShareForDate(td());
   const actual=manual+batch;
   const allowance=N(existing?.allowance||info.allowance);
-  const release=livingSettlementPreviewForDate(td(),allowance,manual).net;
+  const release=livingSettlementPreviewForDate(td(),allowance,manual,livingPaySource("living")?manual:0).net;
   // The distributed batches already debited their payment channels on purchase.
-  const paymentWallet=manual>0.005?Wallets.selected("living"):"";
+  const paymentWallet=manual>0.005&&!livingPaySource("living")?Wallets.selected("living"):"";
+  const settlement=existing||{id:"ls"+Date.now()};
+  const error=applyLivingPayment(settlement,"living",manual,td());
+  if(error)return msg(error);
 
   if(existing){
     existing.manualActualSpent=manual;
@@ -12519,7 +12611,7 @@ saveLivingSettlement.onclick=()=>{
     existing.editedAt=Date.now();
   }else{
     S.tx.push({
-      id:"ls"+Date.now(),
+      ...settlement,
       date:td(),
       type:"living_settlement",
       coveredDate:td(),
@@ -12604,12 +12696,13 @@ function renderPastLivingSettlements(){
       const dailyDraw=livingSettlementDailyDraw(t);
       const actual=explicitActual+dailyDraw;
       const batch=livingBatchShareForDate(date);
-      const release=N(t.allowance)-actual+N(livingBatchOverrunMap().byDate[date]);
+      const release=livingSettlementRemaining(t);
       const status=t.autoSettled
         ?'<span class="pastLivingStatus">自动</span>'
         :'<span class="pastLivingStatus manual">已确认</span>';
       const batchMeta=batch>0?` · 分摊 ${M(batch)}`:"";
       const dailyMeta=dailyDraw>0?` · 日常支出占用 ${M(dailyDraw)}`:"";
+      const shortMeta=livingLinkedPayment(t)?` · ${esc(shortSavingsAccountLabel(livingLinkedPayment(t).shortAccountId))} 支付 ${M(livingSettlementShortPaid(t))}`:"";
       const releaseMeta=release>0?` · 结余 ${M(release)} 已回流零花钱`
         :release<0?` · 多花 ${M(Math.abs(release))}`:"";
       return `<div class="pastLivingRow" onclick="openPastLivingEdit('${t.id}')">
@@ -12618,7 +12711,7 @@ function renderPastLivingSettlements(){
             <span class="pastLivingDate">${date}</span>
             ${status}
           </div>
-          <div class="pastLivingMeta">预留 ${M(t.allowance)} · 已用 ${M(actual)}${batchMeta}${dailyMeta}${releaseMeta}</div>
+          <div class="pastLivingMeta">预留 ${M(t.allowance)} · 已用 ${M(actual)}${batchMeta}${dailyMeta}${shortMeta}${releaseMeta}</div>
         </div>
         <div class="pastLivingSide">
           <div class="pastLivingActual" style="${actual>N(t.allowance)?"color:var(--danger)":""}">${livingDifferenceText(N(t.allowance)-actual)}</div>
@@ -13699,6 +13792,7 @@ function refreshTransferEditFields(t){
 function openTxEdit(id){return readView(()=>openTxEditRead(id));}
 function openTxEditRead(id){
   const t=S.tx.find(x=>x.id===id);
+  if(t?.type==="short_spend"&&livingPaymentOwner(id))return openTxEditRead(livingPaymentOwner(id).id);
   if(t?.type==="ordinary_balance_adjustment")return openOrdinaryBalanceEditor(id);
   if(t?.aaId&&window.AA)return AA.openLinkedTransaction(t);
   if(!t||!transactionEditable(t))return msg("这条流水没有可还原的输入表单");
@@ -13929,8 +14023,9 @@ function openTxEditRead(id){
       <div class="formGrid one" style="margin-top:10px">
         <div>
           <label>当天另外用于基础生活的金额</label>
-          <input id="editLivingActual" inputmode="decimal" type="number" min="0" value="${livingSettlementManualActual(t)}">
+          <input id="editLivingActual" inputmode="decimal" type="number" min="0" step="0.01" value="${livingSettlementManualActual(t)}">
         </div>
+        <div id="editLivingPayFields"></div>
       </div>
     `;
     editTxHint.textContent=t.autoSettled
@@ -14144,6 +14239,7 @@ function openTxEditRead(id){
   }
 
   Wallets.injectEditor(t);
+  if(t.type==="living_settlement")livingPayFieldSetup("editLiving",t,t.coveredDate||t.date,"editLivingActual","wallet_edit");
   // The same clipped native-picker layer as the other iOS forms.
   enhanceDateInputs();
   syncDateDisplays();
@@ -14369,7 +14465,10 @@ saveTxEdit.onclick=()=>{
       t.projectOverrunSource="";
     }
   }else if(t.type==="living_settlement"){
-    t.manualActualSpent=Math.max(0,N(document.getElementById("editLivingActual").value));
+    const manual=Math.max(0,N(document.getElementById("editLivingActual").value));
+    const error=applyLivingPayment(t,"editLiving",manual,t.coveredDate||t.date);
+    if(error)return msg(error);
+    t.manualActualSpent=manual;
     t.autoSettled=false;
     t.editedAt=Date.now();
     t.actualSpent=livingSettlementEffectiveActual(t);
@@ -14508,7 +14607,10 @@ saveTxEdit.onclick=()=>{
     if(t.type==="pocket_to_saving")applyPocketOrdinaryWalletAllocation(t);
   }
 
-  if(["income","expense","living_batch","living_settlement"].includes(t.type))Wallets.editSelected(t);
+  if(["income","expense","living_batch","living_settlement"].includes(t.type)){
+    if(t.type==="living_settlement"&&t.livingShortSpendId)t.walletAccountId="";
+    else Wallets.editSelected(t);
+  }
   if(incomeOriginal&& !projectIncomeHoldingSync(t)){
     restoreIncome();
     return msg("修改后的专项转账导致账户余额不足，请核对金额与存放渠道");
@@ -14828,6 +14930,7 @@ saveSpend.onclick=()=>{
 function removeTx(id){
   const target=S.tx.find(x=>x.id===id);
   if(!target)return;
+  if(livingPaymentOwner(id))return msg("请先撤销对应基础生活结算，再删除付款流水");
   if(target.aaId&&window.AA&&(target.type==="aa_open"||target.aaKind==="advance")){
     AA.deleteEntry(target.aaId);
     return;
@@ -14904,7 +15007,7 @@ function removeTx(id){
   if(target.type==="income"){
     msg("收入记录已删除；基础生活覆盖和固定账单预留已重新计算");
   }else if(target.type==="living_settlement"){
-    msg("基础生活结算已撤销，今日预留已恢复");
+    msg(target.livingShortSpendId?"基础生活结算已撤销，实际储蓄付款流水仍保留":"基础生活结算已撤销，今日预留已恢复");
   }else if(target.type==="living_batch"){
     msg("多日基础生活支出已删除，每日分摊已同步更新");
   }else if(target.type==="bill_skip"){
