@@ -15,6 +15,7 @@
 (function(){
   let shown=false;
   const build="10-179";
+  window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
   if("serviceWorker" in navigator){
@@ -2981,7 +2982,7 @@ details[open]>summary .savingsFoldChevron::before,
         <button class="danger" style="width:100%" id="resetAll">清空全部数据</button>
       </div>
     </div>
-    <div class="section"><div class="sectionTitle">应用版本</div><div class="card"><div class="row settingsVersionRow"><span>V10.178</span><button type="button" class="ghost" id="refreshSafeSpend">检查更新并重新加载</button></div></div></div>
+    <div class="section"><div class="sectionTitle">应用版本</div><div class="card"><div class="row settingsVersionRow"><span id="safeSpendVersion"></span><button type="button" class="ghost" id="refreshSafeSpend">检查更新并重新加载</button></div></div></div>
   </section>
 </div>
 
@@ -15210,6 +15211,7 @@ function queueDateDisplays(root){
     dateSyncRoots.clear();
   });
 }
+document.getElementById("safeSpendVersion").textContent="V"+window.safeSpendBuild.replace("-",".");
 document.getElementById("refreshSafeSpend").onclick=()=>{const url=new URL(location.href);url.searchParams.set("refresh",String(Date.now()));location.replace(url.href);};
 function enhanceDateInputs(){
   const ua=navigator.userAgent||"";
