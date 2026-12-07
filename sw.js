@@ -1,4 +1,4 @@
-const CACHE = "safespend-v10-178-cycle-net-sweep";
+const CACHE = "safespend-v10-179-living-short-payment";
 const ASSETS = [
   "./",
   "./index.html",
