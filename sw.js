@@ -1,5 +1,5 @@
-const BUILD = "10-181";
-const CACHE = "safespend-v10-181-living-cycle";
+const BUILD = "10-182";
+const CACHE = "safespend-v10-182-prepaid-living";
 const ASSETS = [
   "./credit.js?v=10-154",
   "./project-transfer.js?v=10-154",
