@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-181";
+  const build="10-182";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -4687,7 +4687,7 @@ function accounting(asOf=td()){
       id:`flr_${x.date}`,
       date:x.date,
       type:"living_gap_reserve",
-      amount:N(x.allowance),
+      amount:Math.max(0,N(x.allowance)-N(batchOverrun.pendingByDate[x.date])),
       sourceId:x.source?.id||""
     });
     if(x.date<td()){
@@ -5546,7 +5546,7 @@ function livingReservationMap(){
     const nextOwn=incomes.find(x=>x.planId===t.planId&&isCycleIncomeTx(x)&&x.date>t.date);
     const plan=S.incomePlans.find(p=>p.id===t.planId);
     const scheduled=plan?.nextDate||nextAfter(t.date,t.planFreqAtRecord||plan?.freq);
-    const ownEnd=nextOwn?.date||(plan&&scheduled&&scheduled<=today?addDays(today,1):scheduled);
+    const ownEnd=nextOwn?.date||scheduled;
     if(!ownEnd||ownEnd<=t.livingCoverageEnd)return;
     const start=t.livingCoverageEnd>repairFrom?t.livingCoverageEnd:repairFrom;
     const end=ownEnd<addDays(today,1)?ownEnd:addDays(today,1);
@@ -5634,7 +5634,7 @@ function livingBatchAllocationRows(t){
 }
 // Allocate each day's allowance in cents, in payment order, including overlap.
 function livingBatchOverrunMap(asOf=td(),replacement=null){
-  const byTx={},byDate={},used={};
+  const byTx={},byDate={},used={},byIncome={},pendingByDate={},advances=[];
   const rows=livingBatchRows().filter(t=>t.id!==replacement?.id);
   if(replacement)rows.push(replacement);
   rows.filter(t=>t.date<=asOf).sort((a,b)=>
@@ -5649,12 +5649,38 @@ function livingBatchOverrunMap(asOf=td(),replacement=null){
       used[date]=before+cents;
       if(t.pocketImmediate===true){
         excess+=incremental;
-        byDate[date]=(N(byDate[date])*100+incremental)/100;
+        byDate[date]=(Math.round(N(byDate[date])*100)+incremental)/100;
+        // New batches also consume cash for days not funded at purchase time.
+        // Historical batches retain their original posting convention.
+        if(t.date>="2026-12-08"){
+          const eligible=cents-incremental;
+          const owner=livingDayInfo(date).income;
+          const fundedAtPurchase=owner&&(owner.date<t.date||
+            (owner.date===t.date&&txStamp(owner)<=txStamp(t)));
+          if(eligible>0&&!fundedAtPurchase){
+            excess+=eligible;
+            const amount=eligible/100;
+            advances.push({date,amount,payment:t,incomeId:owner?.id||""});
+            if(owner&&owner.date<=asOf){
+              byIncome[owner.id]=(Math.round(N(byIncome[owner.id])*100)+eligible)/100;
+            }else{
+              pendingByDate[date]=(Math.round(N(pendingByDate[date])*100)+eligible)/100;
+            }
+          }
+        }
       }
     });
     if(t.pocketImmediate===true)byTx[t.id]=excess/100;
   });
-  return {byTx,byDate};
+  return {byTx,byDate,byIncome,pendingByDate,advances};
+}
+function prepaidLivingForPreview(days,income){
+  const dateSet=new Set(days);
+  return Math.round(sm(livingBatchOverrunMap(td()).advances,a=>
+    dateSet.has(a.date)&&txPrecedesIncome(a.payment,income)?a.amount:0)*100)/100;
+}
+function pendingPrepaidLivingForDate(date){
+  return Math.max(0,N(livingBatchOverrunMap().pendingByDate[date]));
 }
 function livingBatchShareForDate(date){
   return sm(livingBatchRows(),t=>{
@@ -5989,7 +6015,8 @@ function livingPreviewForIncome(p,end,enabled=true,start=td()){
   const daysAll=dateRange(start,end);
   const covered=currentlyCoveredLivingDays();
   const days=daysAll.filter(date=>!covered.has(date));
-  return {amount:sm(days,d=>livingRateForDate(d)),days,
+  const prepaid=prepaidLivingForPreview(days,{date:start,id:"i"+Date.now()});
+  return {amount:Math.max(0,sm(days,d=>livingRateForDate(d))-prepaid),prepaid,days,
     totalDays:daysAll.length,skippedDays:daysAll.length-days.length,
     breakdown:livingRateBreakdownForDays(days),start,end,extra:false};
 }
@@ -6012,8 +6039,7 @@ function livingPreviewForPlan(p,nextDateOverride=""){
   }
 
   const start=td();
-  // Living cost is covered only until the NEXT periodic income actually expected.
-  // If another recurring income arrives sooner, that earlier date ends this coverage window.
+  // Use this plan's own next receipt, not the next unrelated recurring receipt.
   const end=nextDateOverride||nextAfter(start,p.freq);
   if(!end||end<=start){
     return {amount:0,days:[],totalDays:0,skippedDays:0,start,end,extra:false};
@@ -6023,8 +6049,9 @@ function livingPreviewForPlan(p,nextDateOverride=""){
   const covered=currentlyCoveredLivingDays();
   const days=all.filter(d=>!covered.has(d));
 
+  const prepaid=prepaidLivingForPreview(days,{date:start,id:"i"+Date.now()});
   return {
-    amount:sm(days,d=>livingRateForDate(d)),
+    amount:Math.max(0,sm(days,d=>livingRateForDate(d))-prepaid),prepaid,
     days,
     breakdown:livingRateBreakdownForDays(days),
     totalDays:all.length,
@@ -6071,7 +6098,11 @@ function billPaymentOutsideTrackedCycles(t){
 
 function effectiveIncomeAllocation(t){
   const livingMap=livingReservationMap();
-  const living=t.deductLiving===false?0:N(livingMap[t.id]?.amount);
+  const grossLiving=t.deductLiving===false?0:N(livingMap[t.id]?.amount);
+  const prepaidLiving=Math.min(grossLiving,N(livingBatchOverrunMap().byIncome[t.id]));
+  // Reimburse a previously posted advance by reserving only the unpaid part.
+  // Daily coverage stays gross; the batch share still reduces the daily allowance.
+  const living=Math.round((grossLiving-prepaidLiving)*100)/100;
 
   const existingBills=new Map(S.bills.map(b=>[b.id,b]));
   let billItems=[];
@@ -6112,7 +6143,7 @@ function effectiveIncomeAllocation(t){
     ? N(t.amount)-saving-living-bills-projectTotal-lightPlanTotal
     : N(t.alloc?.safe)+N(t.alloc?.living)-living;
 
-  return {saving,living,bills,billItems,projects,projectTotal,lightPlans,lightPlanTotal,safe};
+  return {saving,living,prepaidLiving,bills,billItems,projects,projectTotal,lightPlans,lightPlanTotal,safe};
 }
 
 function activeIncomePlans(){return S.incomePlans.filter(p=>p.nextDate)}
@@ -6178,12 +6209,13 @@ function fallbackLivingUsedForDate(date){
   if(!info.covered)return 0;
   const batch=livingBatchShareForDate(date);
   const daily=Math.max(0,N(dailyExpenseLivingCoverMap().byDate[date]));
-  return Math.min(N(info.allowance),Math.max(0,batch)+daily);
+  const prepaid=pendingPrepaidLivingForDate(date);
+  return Math.max(0,Math.min(N(info.allowance),Math.max(0,batch)+daily)-prepaid);
 }
 function fallbackLivingCommitmentForDate(date){
   const info=fallbackLivingDayInfo(date);
   if(!info.covered)return 0;
-  return date<td()?fallbackLivingUsedForDate(date):N(info.allowance);
+  return date<td()?fallbackLivingUsedForDate(date):Math.max(0,N(info.allowance)-pendingPrepaidLivingForDate(date));
 }
 function fallbackLivingDayRows(){
   return Object.values(lateIncomeGapMap())
@@ -7889,7 +7921,7 @@ function txHtml(t,del=false,edit=false,effects=null){
       t.date,
       `计划储蓄 ${M(ea.saving)}`,
       `当时零花钱 ${M(ea.safe)}`,
-      `基础生活 ${M(ea.living)}`,
+      `基础生活 ${M(ea.living)}${ea.prepaidLiving>0?" · 已预付核销 "+M(ea.prepaidLiving):""}`,
       `固定账单 ${M(ea.bills)}`
     ];
     if(incomeLockedSavingAmount(t)>.005)
@@ -7926,7 +7958,7 @@ function txHtml(t,del=false,edit=false,effects=null){
     const coverage=livingBatchCoverage(t);
     const avg=N(t.amount)/Math.max(1,N(coverage.days));
     const pocket=N(livingBatchOverrunMap().byTx[t.id]);
-    return `<div class="item"><div class="txRow"><div class="txLeft"><div class="name">多日基础生活${t.note?" · "+esc(t.note):""}</div><div class="meta">${coverage.start} 开始/付款 · ${coverage.end} 结束 · ${coverage.days} 天 · 日均约 ${M(avg)}${pocket>0?" · 零花钱 "+M(pocket):""}${Wallets.inlineTag(t)}</div></div><div class="txRight"><div class="txAmount neg">-${M(t.amount)}</div>${txButtons(t,del,edit)}</div></div></div>`;
+    return `<div class="item"><div class="txRow"><div class="txLeft"><div class="name">多日基础生活${t.note?" · "+esc(t.note):""}</div><div class="meta">${coverage.start} 开始/付款 · ${coverage.end} 结束 · ${coverage.days} 天 · 日均约 ${M(avg)}${pocket>0?" · 付款时扣零花钱 "+M(pocket):""}${Wallets.inlineTag(t)}</div></div><div class="txRight"><div class="txAmount neg">-${M(t.amount)}</div>${txButtons(t,del,edit)}</div></div></div>`;
   }
   if(t.type==="living_rate_change"){
     const title=t.action==="delete"
@@ -11999,11 +12031,7 @@ function syncIncomeFromPlanRead(){
 
     if(isRecurringPlan(p)){
       const ownNext=nextAfter(p.nextDate||td(),p.freq);
-      const other=nextRecurringIncome(p.id);
-      const candidates=[ownNext,other?.nextDate]
-        .filter(d=>d&&d>td())
-        .sort();
-      incNextDate.value=candidates[0]||ownNext||"";
+      incNextDate.value=ownNext||"";
       incNextDate.disabled=false;
     }else{
       incNextDate.value="";
@@ -12214,6 +12242,7 @@ function recalcIncomeRead(){
     incLivingMeta.textContent=`本次预留 ${lp.days.length} 天 · 至 ${lp.end}`;
   }
 
+  if(lp.prepaid>0)incLivingMeta.textContent+=" · 已预付 "+M(lp.prepaid)+"，本次核销";
   const bills=incDeductBills.checked&&end?dueBillsBetween(start,end):[];
   incBills.textContent=M(sm(bills,x=>x.amount));
   incBillsMeta.textContent=incDeductBills.checked
@@ -13592,7 +13621,8 @@ function editedIncomeLivingPreview(t,recurring,next){
   S.tx.filter(x=>x.type==="income"&&x.id!==t.id&&txPrecedesIncome(x,draftTx))
     .forEach(x=>(map[x.id]?.days||[]).forEach(date=>covered.add(date)));
   const days=all.filter(date=>!covered.has(date));
-  return {amount:sm(days,d=>livingRateForDate(d)),
+  const prepaid=prepaidLivingForPreview(days,draftTx);
+  return {amount:Math.max(0,sm(days,d=>livingRateForDate(d))-prepaid),prepaid,
     days,totalDays:all.length,skippedDays:all.length-days.length,
     start,end,breakdown:livingRateBreakdownForDays(days),extra:false};
 }
