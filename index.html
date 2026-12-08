@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-180";
+  const build="10-181";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -5535,6 +5535,32 @@ function livingReservationMap(){
       };
     }
   });
+  // Recover uncovered days inside the same recurring plan's own cycle.
+  // Keep existing reservations authoritative; never charge overlapping days twice.
+  // Preserve settled historical periods from before this repair.
+  const repairFrom="2026-12-08";
+  const today=td();
+  [...incomes].reverse().forEach(t=>{
+    if(t.deductLiving===false||!isCycleIncomeTx(t)||!t.planId||!t.livingCoverageStart||!t.livingCoverageEnd)return;
+    const info=result[t.id];
+    const nextOwn=incomes.find(x=>x.planId===t.planId&&isCycleIncomeTx(x)&&x.date>t.date);
+    const plan=S.incomePlans.find(p=>p.id===t.planId);
+    const scheduled=plan?.nextDate||nextAfter(t.date,t.planFreqAtRecord||plan?.freq);
+    const ownEnd=nextOwn?.date||(plan&&scheduled&&scheduled<=today?addDays(today,1):scheduled);
+    if(!ownEnd||ownEnd<=t.livingCoverageEnd)return;
+    const start=t.livingCoverageEnd>repairFrom?t.livingCoverageEnd:repairFrom;
+    const end=ownEnd<addDays(today,1)?ownEnd:addDays(today,1);
+    if(end<=start)return;
+    const gap=dateRange(start,end).filter(d=>!covered.has(d));
+    if(!gap.length)return;
+    gap.forEach(d=>covered.add(d));
+    info.days=[...info.days,...gap].sort();
+    info.amount=sm(info.days,d=>livingRateForDate(d));
+    info.breakdown=livingRateBreakdownForDays(info.days);
+    info.totalDays=dateRange(info.start,end).length;
+    info.skippedDays=info.totalDays-info.days.length;
+    info.end=end;
+  });
   return result;
 }
 
@@ -5557,6 +5583,13 @@ function livingDayInfo(date=td()){
 // The calendar owner is only a fallback for old/unfunded records.
 function livingSettlementBudgetOwner(t){
   const date=t?.coveredDate||t?.date||"";
+  // On a recovered day the original plan owns the settlement even if an
+  // unrelated receipt opted out of living deductions on that date.
+  if(date>="2026-12-08"){
+    const funded=livingDayInfo(date);
+    if(funded.covered&&funded.income?.livingCoverageEnd&&date>=funded.income.livingCoverageEnd)
+      return funded.incomeId;
+  }
   // Funding ownership (sourceIncomeId) remains separate from pocket ownership.
   if(!S.settings.pocketSettlementFrom||date>=S.settings.pocketSettlementFrom){
     const rows=cycleIncomeRows();
@@ -5677,7 +5710,11 @@ function dailyExpenseMatchesFundedLivingCycle(t,info){
   const settlement=livingSettlementForDate(t.date);
   const budgetOwner=(!S.settings.pocketSettlementFrom||t.date>=S.settings.pocketSettlementFrom)
     ?(settlement?livingSettlementBudgetOwner(settlement):cycleIncomeIdForDate(t.date)):info.incomeId;
-  return !boundCycleId||boundCycleId===budgetOwner;
+  const recovered=dateIsRecoveredLivingDay(t.date,info);
+  return !boundCycleId||boundCycleId===budgetOwner||(recovered&&(boundCycleId===info.incomeId||boundCycleId===cycleIncomeIdForDate(t.date)));
+}
+function dateIsRecoveredLivingDay(date,info){
+  return date>="2026-12-08"&&!!info?.income?.livingCoverageEnd&&date>=info.income.livingCoverageEnd;
 }
 function livingSettlementPreviewForDate(date,allowance,manual,shortPaid=0){
   const batch=livingBatchShareForDate(date);
@@ -8284,7 +8321,7 @@ function selectedStatsCycleBounds(planId=selectedStatsCyclePlanId){
   const recorded=last.nextIncomeDate>last.date?last.nextIncomeDate:"";
   const scheduled=S.incomePlans.find(p=>p.id===plan.id)?.nextDate||"";
   const calculated=nextAfter(last.date,last.planFreqAtRecord||plan.freq);
-  const next=nextReceipt?.date||recorded||(scheduled>last.date?scheduled:"")||calculated;
+  const next=nextReceipt?.date||(scheduled>last.date?scheduled:"")||calculated||recorded;
   const end=next?addDays(next,-1):td();
   return {start:last.date,end:end<td()?td():end,nextDate:next};
 }
