@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-182";
+  const build="10-183";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -2458,18 +2458,19 @@ details[open]>summary .savingsFoldChevron::before,
     </div>
 
     <div class="section">
-      <div class="sectionTitle">固定账单</div>
+      <div class="sectionTitle">周期账单</div>
       <div class="card">
         <div class="formGrid">
           <div><label>名称</label><input id="billName" placeholder="例如 iCloud"></div>
-          <div><label>每月金额</label><input id="billAmount" inputmode="decimal" type="number" placeholder="68"></div>
-          <div><label>每月扣款日</label><input id="billDay" inputmode="numeric" type="number" min="1" max="31" placeholder="5"></div>
-          <div><label>开始纳入</label>
-            <select id="billStartMode">
-              <option value="current">当前周期</option>
-              <option value="next">下个周期</option>
-            </select>
-          </div>
+          <div><label>单次金额</label><input id="billAmount" inputmode="decimal" type="number" placeholder="68"></div>
+          <div><label>续费方式</label><select id="billRepeat"><option value="monthly">每月固定日期</option><option value="custom">自定义间隔</option><option value="manual">手动指定日期</option></select></div>
+<div id="billMonthlyDay"><label>每月扣款日</label><input id="billDay" inputmode="numeric" type="number" min="1" max="31" placeholder="12"></div>
+<div id="billMonthlyStart"><label>开始纳入</label><select id="billStartMode"><option value="current">当前周期</option><option value="next">下个周期</option></select></div>
+<div id="billDateRow" style="display:none"><label>下次计划付款日期</label><input id="billNextDate" type="date"></div>
+<div id="billIntervalRow" style="display:none"><label>续费间隔</label><input id="billInterval" inputmode="numeric" type="number" min="1" max="3650" value="45"></div>
+<div id="billUnitRow" style="display:none"><label>单位</label><select id="billUnit"><option value="day">天</option><option value="week">周</option><option value="month">个月</option></select></div>
+<div id="billAnchorRow" style="display:none"><label>续费日期依据</label><select id="billAnchor"><option value="actual">实际付款日</option><option value="scheduled">计划付款日</option></select></div>
+<div><label style="display:flex;align-items:center;gap:6px"><input id="billPaused" type="checkbox" style="width:auto">暂停续费</label></div>
         </div>
         <div style="height:10px"></div>
         <button class="primary" style="width:100%" id="addBill">添加账单</button>
@@ -3151,18 +3152,19 @@ details[open]>summary .savingsFoldChevron::before,
 <!-- EDIT BILL -->
 <div class="sheet" id="editBillSheet">
   <div class="sheetCard">
-    <div class="sheetTitle">修改固定账单</div>
+    <div class="sheetTitle">修改周期账单</div>
     <input type="hidden" id="editBillId">
     <div class="formGrid">
       <div><label>名称</label><input id="editBillName"></div>
       <div><label>金额</label><input id="editBillAmount" inputmode="decimal" type="number"></div>
-      <div><label>扣款日</label><input id="editBillDay" inputmode="numeric" type="number"></div>
-      <div><label>开始纳入</label>
-        <select id="editBillStartMode">
-          <option value="current">当前周期</option>
-          <option value="next">下个周期</option>
-        </select>
-      </div>
+      <div><label>续费方式</label><select id="editBillRepeat"><option value="monthly">每月固定日期</option><option value="custom">自定义间隔</option><option value="manual">手动指定日期</option></select></div>
+<div id="editBillMonthlyDay"><label>每月扣款日</label><input id="editBillDay" inputmode="numeric" type="number" min="1" max="31" placeholder="12"></div>
+<div id="editBillMonthlyStart"><label>开始纳入</label><select id="editBillStartMode"><option value="current">当前周期</option><option value="next">下个周期</option></select></div>
+<div id="editBillDateRow" style="display:none"><label>下次计划付款日期</label><input id="editBillNextDate" type="date"></div>
+<div id="editBillIntervalRow" style="display:none"><label>续费间隔</label><input id="editBillInterval" inputmode="numeric" type="number" min="1" max="3650" value="45"></div>
+<div id="editBillUnitRow" style="display:none"><label>单位</label><select id="editBillUnit"><option value="day">天</option><option value="week">周</option><option value="month">个月</option></select></div>
+<div id="editBillAnchorRow" style="display:none"><label>续费日期依据</label><select id="editBillAnchor"><option value="actual">实际付款日</option><option value="scheduled">计划付款日</option></select></div>
+<div><label style="display:flex;align-items:center;gap:6px"><input id="editBillPaused" type="checkbox" style="width:auto">暂停续费</label><div class="small" id="editBillLastPayment" style="margin-top:6px"></div></div>
     </div>
     <div class="actions">
       <button class="danger" id="deleteBill">删除</button>
@@ -6113,13 +6115,13 @@ function effectiveIncomeAllocation(t){
   }else if(Array.isArray(t.alloc?.billItems)){
     billItems=t.alloc.billItems.map(x=>{
       const b=existingBills.get(x.billId);
-      if(!b||!billCycleIsActive(b,x.dueDate)||billSkipped(x.billId,x.dueDate)||billAllocationHistoricallyReleased(t.id,x.billId,x.dueDate))return null;
+      if(!b||!billAllocationCycleIsActive(b,x.dueDate,t.id)||billSkipped(x.billId,x.dueDate)||billAllocationHistoricallyReleased(t.id,x.billId,x.dueDate))return null;
 
       // Only the amount still unpaid when this income was recorded belongs in
       // this income's bill reserve. This prevents an already-paid bill from
       // occupying the same income again.
       const paidBefore=billPaidBeforeIncome(b.id,x.dueDate,t);
-      const remainingAtIncome=Math.max(0,N(b.amount)-paidBefore);
+      const remainingAtIncome=Math.max(0,billCycleAmount(b,x.dueDate)-paidBefore);
       const amount=Math.min(Math.max(0,N(x.amount)),remainingAtIncome);
 
       return amount>0.005?{...x,amount}:null;
@@ -6236,9 +6238,70 @@ function monthKeyFromDate(date=td(),offset=0){
 function billStartMonthForMode(mode){
   return mode==="next"?monthKeyFromDate(td(),1):monthKeyFromDate(td(),0);
 }
-function billCycleIsActive(b,dueDate){
-  return !b.startMonth || md(dueDate)>=b.startMonth;
+
+function billDateValid(date){
+  return typeof date==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&localDateString(D(date))===date;
 }
+function billScheduleStep(b,date,n=1){
+  const q=b.schedule||{};
+  const amount=Math.max(1,Math.min(3650,Math.floor(N(q.interval)||1)))*n;
+  if(q.mode==="monthly"){
+    const p=parts(addMonths(date,n));
+    return billDueDate(b,p.y,p.m);
+  }
+  if(q.unit==="month")return addMonths(date,amount);
+  return addDays(date,amount*(q.unit==="week"?7:1));
+}
+function billRecordedCycle(bid,due){
+  return S.tx.some(t=>t.cycleDueDate===due&&(
+    (t.type==="bill_skip"&&t.billId===bid)||
+    (t.type==="expense"&&billPaymentRefId(t)===bid)));
+}
+function billCycleAmount(b,due){
+  return N(b?.schedule?.historyAmounts?.[due]??b?.amount);
+}
+function billActualPaidDate(bid,due){
+  return S.tx.filter(t=>billPaymentMatchesCycle(t,bid,due))
+    .map(t=>t.date).filter(billDateValid).sort().slice(-1)[0]||"";
+}
+function billScheduleDates(b,start,end,includeNext=false){
+  const q=b.schedule;
+  if(!q||q.paused||!billDateValid(q.firstDate))return [];
+  const rows=[],seen=new Set(),first=q.firstDate;
+  let due=first;
+  const actual=q.mode==="custom"&&q.anchor==="actual";
+  for(let i=0;i<20000;i++){
+    if(!billDateValid(due)||seen.has(due))break;
+    seen.add(due);
+    const settled=actual&&(billSkipped(b.id,due)||billCyclePaidAmount(b.id,due)+.005>=billCycleAmount(b,due));
+    if((due>=start&&due<=end)||(includeNext&&
+       ((actual&&!settled)||q.mode==="manual"||due>end)))rows.push(due);
+    if(q.mode==="manual"||(actual&&!settled))break;
+    if(!actual&&due>end)break;
+    let next=actual?billScheduleStep(b,billActualPaidDate(b.id,due)||due):
+      billScheduleStep(b,first,i+1);
+    while(actual&&seen.has(next))next=addDays(next,1);
+    if(!actual&&next<=due)break;
+    due=next;
+  }
+  return rows;
+}
+function billCycleIsActive(b,dueDate){
+  if(!b.schedule)return !b.startMonth || md(dueDate)>=b.startMonth;
+  return billRecordedCycle(b.id,dueDate)||billScheduleDates(b,dueDate,dueDate).includes(dueDate);
+}
+function billAllocationCycleIsActive(b,dueDate,incomeId){
+  return billCycleIsActive(b,dueDate)||
+    !!billDelay(b.id,dueDate)?.releaseEntries?.some(x=>x.sourceIncomeId===incomeId);
+}
+function billScheduleLabel(b){
+  const q=b.schedule;
+  if(q?.paused)return "已暂停续费";
+  if(q?.mode==="manual")return "手动续费";
+  if(q?.mode==="custom")return "每 "+q.interval+" "+({day:"天",week:"周",month:"个月"}[q.unit]||"天")+" · "+(q.anchor==="actual"?"按实际付款日":"按计划日");
+  return "每月 "+b.dueDay+" 日";
+}
+
 function billStartModeForEdit(b){
   if(!b.startMonth)return "current";
   return b.startMonth>md(td())?"next":"current";
@@ -6250,7 +6313,7 @@ function billRow(b,due){
   if(!b||!billCycleIsActive(b,due))return null;
   const paidAmount=billCyclePaidAmount(b.id,due);
   const remainingAmount=billCycleRemainingAmount(b,due);
-  return {...b,dueDate:due,payDate:expectedBillDate(b.id,due),reserved:billReserved(b.id,due),
+  return {...b,amount:billCycleAmount(b,due),dueDate:due,payDate:expectedBillDate(b.id,due),reserved:billReserved(b.id,due),
     paidAmount,remainingAmount,settled:remainingAmount<=.005};
 }
 function billDueDate(b,y,m){
@@ -6271,7 +6334,7 @@ function billPaymentMatchesCycle(t,bid,dueDate){
   if(t?.type!=="expense"||billPaymentRefId(t)!==bid)return false;
   if(t.cycleDueDate)return t.cycleDueDate===dueDate;
   // 兼容更旧流水：缺少 cycleDueDate 时，按付款月份匹配。
-  return md(t.date)===md(dueDate);
+  return S.bills.find(b=>b.id===bid)?.schedule?t.date===dueDate:md(t.date)===md(dueDate);
 }
 function billCyclePaidAmount(bid,dueDate){
   return sm(S.tx.filter(t=>billPaymentMatchesCycle(t,bid,dueDate)),t=>N(t.amount));
@@ -6279,7 +6342,7 @@ function billCyclePaidAmount(bid,dueDate){
 function billCycleRemainingAmount(b,dueDate){
   if(!b)return 0;
   if(billSkipped(b.id,dueDate))return 0;
-  return Math.max(0,N(b.amount)-billCyclePaidAmount(b.id,dueDate));
+  return Math.max(0,billCycleAmount(b,dueDate)-billCyclePaidAmount(b.id,dueDate));
 }
 function billSettled(bid,dueDate){
   if(billSkipped(bid,dueDate))return true;
@@ -6297,13 +6360,20 @@ function allBillsBetween(start,end){
   if(!start||!end||end<start)return [];
   const from=D(start),until=D(end),months=[];
   let y=from.getFullYear(),m=from.getMonth()+1;
-  for(let i=0;i<4;i++){months.push([y,m]);if(y===until.getFullYear()&&m===until.getMonth()+1)break;m++;if(m===13){m=1;y++}}
+  for(let i=0;i<1200;i++){months.push([y,m]);if(y===until.getFullYear()&&m===until.getMonth()+1)break;m++;if(m===13){m=1;y++}}
   const rows=[],seen=new Set();
   function add(b,due){
     const k=b.id+"|"+due;if(seen.has(k))return;seen.add(k);
     const x=billRow(b,due);if(x&&x.payDate>=start&&x.payDate<=end)rows.push(x);
   }
-  S.bills.forEach(b=>months.forEach(([y,m])=>add(b,billDueDate(b,y,m))));
+  S.bills.forEach(b=>{
+    if(!b.schedule){months.forEach(([y,m])=>add(b,billDueDate(b,y,m)));return;}
+    billScheduleDates(b,start,end).forEach(due=>add(b,due));
+    S.tx.forEach(t=>{
+      if(t.cycleDueDate&&((t.type==="bill_skip"&&t.billId===b.id)||
+        (t.type==="expense"&&billPaymentRefId(t)===b.id)))add(b,t.cycleDueDate);
+    });
+  });
   (S.billDeferrals||[]).forEach(x=>{const b=S.bills.find(b=>b.id===x.billId);if(b)add(b,x.cycleDueDate)});
   return rows;
 }
@@ -6316,6 +6386,7 @@ function actionableBillCycle(bid){
   const rows=allBillsBetween(addDays(td(),-40),addDays(td(),65)).filter(x=>x.id===bid);
   const seen=new Set(rows.map(x=>x.dueDate));
   const extras=[
+    ...billScheduleDates(b,addDays(td(),-40),addDays(td(),65),true),
     ...(S.billDeferrals||[]).filter(x=>x.billId===bid).map(x=>x.cycleDueDate),
     ...S.tx.filter(t=>t.type==="income").flatMap(t=>(t.alloc?.billItems||[]).filter(x=>x.billId===bid).map(x=>x.dueDate))
   ];
@@ -6337,6 +6408,7 @@ function openBillCycle(bid,referenceDate=td()){
   // 否则给这笔账单绑定当前或下一个最近缴纳周期。
   const b=S.bills.find(x=>x.id===bid);
   if(!b)return "";
+  if(b.schedule)return actionableBillCycle(bid)?.dueDate||"";
   const now=D(t),y=now.getFullYear(),mo=now.getMonth()+1;
   const cur=billDueDate(b,y,mo);
   if(cur>=t&&!billSettled(bid,cur))return cur;
@@ -6403,9 +6475,11 @@ function syncCurrentCycleBillReservation(bid){
   if(!income.alloc)income.alloc={};
   if(!Array.isArray(income.alloc.billItems))income.alloc.billItems=[];
 
-  const existingDueDates=income.alloc.billItems.filter(x=>x.billId===bid).map(x=>x.dueDate);
+  const existingItems=income.alloc.billItems.filter(x=>x.billId===bid);
+  const existingDueDates=existingItems.map(x=>x.dueDate);
   const before=JSON.stringify(income.alloc.billItems);
   income.alloc.billItems=income.alloc.billItems.filter(x=>x.billId!==bid);
+  if(b?.schedule)income.alloc.billItems.push(...existingItems.filter(x=>!billCycleIsActive(b,x.dueDate)&&billAllocationCycleIsActive(b,x.dueDate,income.id)));
 
   if(b){
     const paidRows=S.tx
@@ -6431,7 +6505,7 @@ function syncCurrentCycleBillReservation(bid){
       income.alloc.billItems.push({
         billId:bid,
         dueDate,
-        amount:N(b.amount)
+        amount:billCycleAmount(b,dueDate)
       });
 
       S.tx.forEach(t=>{
@@ -6561,7 +6635,7 @@ function appendBillReleaseEntries(state,d,date,stamp){
     const paidBefore=sm(payments.filter(x=>x.date<t.date||
       (x.date===t.date&&txStamp(x)<txStamp(t))),x=>N(x.amount));
     const original=sm((t.alloc?.billItems||[]).filter(x=>x.billId===d.billId&&x.dueDate===d.cycleDueDate),x=>N(x.amount));
-    return {t,amount:Math.max(0,Math.min(original,N(bill?.amount)-paidBefore))};
+    return {t,amount:Math.max(0,Math.min(original,billCycleAmount(bill,d.cycleDueDate)-paidBefore))};
   }).filter(x=>x.amount>.005);
   // Replay dated debits against funds present at that time. A payment made
   // out of pocket before a later income cannot consume the new reserve.
@@ -6594,7 +6668,7 @@ function billReservePoolAt(state,d,date,stamp=Infinity){
     const t=e.t;
     if(t.type==="income"){
       const reserved=sm((t.alloc?.billItems||[]).filter(x=>x.billId===d.billId&&x.dueDate===d.cycleDueDate),x=>N(x.amount));
-      pool+=Math.max(0,Math.min(reserved,N(bill.amount)-paid));
+      pool+=Math.max(0,Math.min(reserved,billCycleAmount(bill,d.cycleDueDate)-paid));
     }else{
       paid+=N(t.amount);
       pool=Math.max(0,pool-N(t.amount));
@@ -6761,6 +6835,7 @@ function markBillHandled(bid,dueDate,walletAccountId){
     cycleIncomeId:cycleIncomeIdForDate(td())
   });
 
+  if(b.schedule)syncCurrentCycleBillReservation(bid);
   save();
   render();
 
@@ -6787,6 +6862,7 @@ function markBillNoNeed(bid,dueDate){
     amount:0
   });
 
+  if(b.schedule)syncCurrentCycleBillReservation(bid);
   save();
   render();
 
@@ -7341,9 +7417,9 @@ function renderPlanRead(){
 
   billList.innerHTML=S.bills.length?S.bills.map(b=>`
     <div class="item" onclick="editBill('${b.id}')"><div class="row"><div><div class="name">${esc(b.name)}</div>
-    <div class="meta">每月 ${b.dueDay} 日 · ${b.startMonth&&b.startMonth>md(td())?"下个周期开始":"当前已纳入"} · 点击修改</div></div><div style="text-align:right"><div class="amount">${M(b.amount)}</div>
+    <div class="meta">${esc(billScheduleLabel(b))}${actionableBillCycle(b.id)?(" · 下次 "+actionableBillCycle(b.id).payDate):" · 待设日期"} · 点击修改</div></div><div style="text-align:right"><div class="amount">${M(b.amount)}</div>
     <button class="ghost" style="padding:4px 8px;font-size:10px;margin-top:6px" onclick="event.stopPropagation();quickDeleteBill('${b.id}')">删除</button></div></div></div>`).join("")
-    :'<div class="note">还没有固定账单。</div>';
+    :'<div class="note">暂无周期账单。</div>';
 
   lightPlanList.innerHTML='';
 
@@ -11757,74 +11833,112 @@ function quickDeleteProject(id){
 }
 
 
-addBill.onclick=()=>{
-  const name=billName.value.trim(),amount=N(billAmount.value),dueDay=Math.min(31,Math.max(1,N(billDay.value)||1));
-  const startMode=billStartMode.value;
-  if(!name||amount<=0)return msg("请填写账单名称和金额");
 
-  const newBill={
-    id:"b"+Date.now(),
-    name,
-    amount,
-    dueDay,
-    startMonth:billStartMonthForMode(startMode)
-  };
-  S.bills.push(newBill);
-
-  if(startMode==="current"){
-    syncCurrentCycleBillReservation(newBill.id);
+function billFormField(prefix,name){return document.getElementById(prefix+name)}
+function refreshBillScheduleFields(prefix){
+  const mode=billFormField(prefix,"Repeat").value;
+  for(const key of ["MonthlyDay","MonthlyStart"])billFormField(prefix,key).style.display=mode==="monthly"?"":"none";
+  billFormField(prefix,"DateRow").style.display=mode==="monthly"?"none":"";
+  for(const key of ["IntervalRow","UnitRow","AnchorRow"])billFormField(prefix,key).style.display=mode==="custom"?"":"none";
+}
+function billFormSchedule(prefix,b=null){
+  const v=k=>billFormField(prefix,k).value;
+  const mode=v("Repeat"),paused=billFormField(prefix,"Paused").checked;
+  const interval=Math.floor(N(v("Interval"))),unit=v("Unit"),anchor=v("Anchor");
+  const dueDay=Math.min(31,Math.max(1,Math.floor(N(v("Day"))||1)));
+  const startMode=v("StartMode");
+  let firstDate=v("NextDate");
+  if(mode==="custom"&&(!Number.isInteger(interval)||interval<1||interval>3650))throw Error("请输入有效续费间隔");
+  if(mode!=="monthly"&&!billDateValid(firstDate)&&!paused){
+    if(!(b?.schedule?.mode==="manual"&&mode==="manual"&&!actionableBillCycle(b.id)))throw Error("请选择下次计划付款日期");
   }
-
-  billName.value="";
-  billAmount.value="";
-  billDay.value="";
-  billStartMode.value="current";
-  save();
-  render();
-  msg(startMode==="next"?"账单已添加，从下个周期开始纳入":"账单已添加，从当前周期开始纳入");
+  if(mode==="monthly"){
+    const p=parts(billStartMonthForMode(startMode)+"-01");
+    firstDate=billDueDate({dueDay},p.y,p.m);
+  }
+  return {mode,paused,interval:mode==="custom"?interval:1,unit:mode==="custom"?unit:"month",
+    anchor:mode==="custom"?anchor:"scheduled",firstDate:firstDate||"",dueDay,startMode};
+}
+function billFormKey(q){
+  return JSON.stringify([q.mode,q.paused,q.interval,q.unit,q.anchor,q.firstDate,q.dueDay,q.startMode]);
+}
+function releaseReplacedBillCycles(oldBill,nextBill){
+  const dates=[...new Set(S.tx.filter(t=>t.type==="income")
+    .flatMap(t=>(t.alloc?.billItems||[]).filter(x=>x.billId===oldBill.id).map(x=>x.dueDate)))];
+  for(const due of dates){
+    if(billCycleIsActive(nextBill,due)||billSettled(oldBill.id,due))continue;
+    const old=billDelay(oldBill.id,due);
+    const stamp=Date.now();
+    let record={...old,billId:oldBill.id,cycleDueDate:due,payDate:old?.payDate||due,
+      fundingMode:"spent",updatedAt:stamp};
+    record=appendBillReleaseEntries(S,record,td(),stamp);
+    S.billDeferrals=(S.billDeferrals||[]).filter(x=>!(x.billId===oldBill.id&&x.cycleDueDate===due));
+    S.billDeferrals.push(record);
+  }
+}
+for(const prefix of ["bill","editBill"]){
+  billFormField(prefix,"Repeat").onchange=()=>refreshBillScheduleFields(prefix);
+}
+addBill.onclick=()=>{
+  const name=billName.value.trim(),amount=N(billAmount.value);
+  if(!name||amount<=0)return msg("请填写账单名称和金额");
+  let q;try{q=billFormSchedule("bill")}catch(e){return msg(e.message)}
+  const newBill={id:"b"+Date.now(),name,amount,dueDay:q.dueDay,startMonth:billStartMonthForMode(q.startMode)};
+  if(q.mode!=="monthly"||q.paused)newBill.schedule={...q,historyAmounts:{}};
+  S.bills.push(newBill);
+  syncCurrentCycleBillReservation(newBill.id);
+  billName.value="";billAmount.value="";billDay.value="";billStartMode.value="current";
+  billFormField("bill","Repeat").value="monthly";billFormField("bill","NextDate").value="";
+  billFormField("bill","Paused").checked=false;refreshBillScheduleFields("bill");
+  save();render();msg("周期账单已添加");
 };
-
 function editBill(id){
   const b=S.bills.find(x=>x.id===id);if(!b)return;
-
-  editBillId.value=id;
-  editBillName.value=b.name;
-  editBillAmount.value=b.amount;
-  editBillDay.value=b.dueDay;
-
-  const mode=billStartModeForEdit(b);
-  editBillStartMode.value=mode;
-  editBillStartMode.dataset.original=mode;
-  editBillStartMode.dataset.originalStartMonth=b.startMonth||"";
-
-  editBillSheet.classList.add("show");
+  editBillId.value=id;editBillName.value=b.name;editBillAmount.value=b.amount;editBillDay.value=b.dueDay;
+  const q=b.schedule||{},next=actionableBillCycle(id);
+  editBillStartMode.value=billStartModeForEdit(b);
+  billFormField("editBill","Repeat").value=q.mode||"monthly";
+  billFormField("editBill","Paused").checked=!!q.paused;
+  billFormField("editBill","Interval").value=q.interval||45;
+  billFormField("editBill","Unit").value=q.unit||"day";
+  billFormField("editBill","Anchor").value=q.anchor||"actual";
+  billFormField("editBill","NextDate").value=q.paused?(q.firstDate||""):(next?.payDate||"");
+  const paid=S.tx.filter(t=>t.type==="expense"&&billPaymentRefId(t)===id)
+    .map(t=>t.date).filter(billDateValid).sort().slice(-1)[0];
+  billFormField("editBill","LastPayment").textContent=paid?"上次付款："+paid:"";
+  refreshBillScheduleFields("editBill");
+  try{editBillId.dataset.scheduleKey=billFormKey(billFormSchedule("editBill",b))}catch(e){editBillId.dataset.scheduleKey=""}
+  editBillSheet.classList.add("show");syncDateDisplays();
 }
-
 saveBillEdit.onclick=()=>{
   const b=S.bills.find(x=>x.id===editBillId.value);if(!b)return;
-
-  const newMode=editBillStartMode.value;
-  const originalMode=editBillStartMode.dataset.original||"current";
-
-  b.name=editBillName.value.trim();
-  b.amount=N(editBillAmount.value);
-  b.dueDay=Math.min(31,Math.max(1,N(editBillDay.value)||1));
-
-  if(newMode!==originalMode){
-    b.startMonth=billStartMonthForMode(newMode);
-  }else if(!b.startMonth){
-    // Legacy bill: keep historical behavior unless the user explicitly changes the start mode.
-    b.startMonth="";
+  const name=editBillName.value.trim(),amount=N(editBillAmount.value);
+  if(!name||amount<=0)return msg("请填写账单名称和金额");
+  let q;try{q=billFormSchedule("editBill",b)}catch(e){return msg(e.message)}
+  const changed=billFormKey(q)!==editBillId.dataset.scheduleKey;
+  const next={...b,name,amount};
+  if(changed){
+    const historyAmounts={...(b.schedule?.historyAmounts||{})};
+    S.tx.forEach(t=>{
+      if(t.cycleDueDate&&((t.type==="expense"&&billPaymentRefId(t)===b.id)||(t.type==="bill_skip"&&t.billId===b.id)))
+        historyAmounts[t.cycleDueDate]=billCycleAmount(b,t.cycleDueDate);
+      if(t.type==="income")for(const x of t.alloc?.billItems||[])if(x.billId===b.id)
+        historyAmounts[x.dueDate]=billCycleAmount(b,x.dueDate);
+    });
+    next.dueDay=q.dueDay;
+    next.startMonth=billStartMonthForMode(q.startMode);
+    // Keep old completed installment IDs and existing dated release history.
+    next.schedule={...q,historyAmounts};
+    if(q.mode!=="monthly"&&q.firstDate&&billRecordedCycle(b.id,q.firstDate)&&billSettled(b.id,q.firstDate)&&!q.paused)
+      return msg("所选日期的账单已结清，请选择新的付款日期");
+    // New unhandled installments use the new price.
+    for(const due of Object.keys(historyAmounts))if(!billRecordedCycle(b.id,due)&&billScheduleDates(next,due,due).includes(due))delete historyAmounts[due];
+    if(!confirm("更新续费计划？旧计划中尚未支付且已被替换的预留款将释放，已付款流水继续保留。"))return;
+    releaseReplacedBillCycles(b,next);
   }
-
+  Object.assign(b,next);
   syncCurrentCycleBillReservation(b.id);
-
-  save();
-  closeSheet("editBillSheet");
-  render();
-  msg(newMode==="next"&&newMode!==originalMode
-    ?"账单已修改，本周期不再纳入，从下个周期开始"
-    :"账单已修改");
+  save();closeSheet("editBillSheet");render();msg("周期账单已修改");
 };
 deleteBill.onclick=()=>{
   const id=editBillId.value;
@@ -13789,7 +13903,7 @@ function billCycleForEditedExpense(bid,referenceDate,ignoreId){
   const after=rows.filter(x=>x.dueDate>=referenceDate);
   if(after.length)return after[0].dueDate;
 
-  return rows[0]?.dueDate||"";
+  return rows[0]?.dueDate||(b.schedule?actionableBillCycle(bid)?.dueDate:"")||"";
 }
 
 function refreshExpenseEditFields(t,selectedRef=""){
@@ -14432,7 +14546,7 @@ saveTxEdit.onclick=()=>{
 
     const bill=S.bills.find(x=>x.id===billId);
     const dueDate=bill
-      ?billCycleForEditedExpense(billId,date,t.id)
+      ?(bill.schedule&&billPaymentRefId(t)===billId&&t.cycleDueDate?t.cycleDueDate:billCycleForEditedExpense(billId,date,t.id))
       :(t.cycleDueDate||"");
 
     // 若该账单当前仍存在，则按修改后的账单和日期重新匹配缴纳周期。
