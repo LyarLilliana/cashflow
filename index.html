@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-184";
+  const build="10-185";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -2380,6 +2380,18 @@ details[open]>summary .savingsFoldChevron::before,
 .billEditorActions{margin-top:16px;grid-template-columns:1fr 2fr}
 .billDeleteLink{display:block;margin:10px auto 0;background:transparent;border:0;color:var(--danger);font-size:12px;padding:8px 14px}
 
+/* Compact, independently scrolling savings forms, including the iOS keyboard. */
+:is(#shortAccountSheet,#shortTransferSheet,#extraSavingSheet) .sheetCard{
+  max-height:min(90dvh,var(--short-form-viewport,90dvh));
+  touch-action:pan-y;scroll-padding-block:16px 76px;
+}
+:is(#shortAccountSheet,#shortTransferSheet,#extraSavingSheet) input,
+:is(#shortAccountSheet,#shortTransferSheet,#extraSavingSheet) select{font-size:16px;scroll-margin-block:14px}
+:is(#shortAccountSheet,#shortTransferSheet,#extraSavingSheet) .formGrid{gap:10px}
+:is(#shortAccountSheet,#shortTransferSheet,#extraSavingSheet) .note{line-height:1.45;overflow-wrap:anywhere}
+#shortAccountActualHint,#shortAccountRatePreview,#shortTransferHint,#extraSavingCombinedPreview{min-height:1.45em}
+:is(#shortAccountSheet,#shortTransferSheet,#extraSavingSheet) .actions{grid-template-columns:1fr 2fr}
+@media(max-width:380px){:is(#shortAccountSheet,#shortTransferSheet,#extraSavingSheet) .sheetCard{padding-inline:12px}}
 </style>
 <style>
 #startupScreen{display:none;position:fixed;inset:0;z-index:100;background:#F6F6F2;color:#2F6F5E;align-items:center;justify-content:center;flex-direction:column;gap:0;font-family:-apple-system,BlinkMacSystemFont,sans-serif}
@@ -3476,7 +3488,7 @@ details[open]>summary .savingsFoldChevron::before,
       </div>
       <div>
         <label>金额</label>
-        <input id="extraSavingAmount" inputmode="decimal" type="number" min="0.01" step="0.01" placeholder="0">
+        <input id="extraSavingAmount" type="text" inputmode="decimal" autocomplete="off" enterkeyhint="next" placeholder="0">
       </div>
       <div style="grid-column:1/-1">
         <label for="extraSavingDestination">存到哪里</label>
@@ -3642,9 +3654,9 @@ details[open]>summary .savingsFoldChevron::before,
     <div><label for="shortAccountName">账户名称</label>
       <input id="shortAccountName" maxlength="40" placeholder="例如 支付宝小荷包"></div>
     <div><label for="shortAccountRate">参考年化收益率（%，选填）</label>
-      <input id="shortAccountRate" type="number" min="0" max="100" step="0.001" inputmode="decimal" placeholder="例如 1.20"></div>
+      <input id="shortAccountRate" type="text" inputmode="decimal" autocomplete="off" enterkeyhint="next" placeholder="例如 1.20"></div>
     <div><label for="shortAccountActualBalance">当前实际余额（¥）</label>
-      <input id="shortAccountActualBalance" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00"></div>
+      <input id="shortAccountActualBalance" type="text" inputmode="decimal" autocomplete="off" enterkeyhint="next" placeholder="0.00"></div>
     <div id="shortAccountBalanceModeWrap">
       <label for="shortAccountBalanceMethod">余额变化的记账方式</label>
       <select id="shortAccountBalanceMethod">
@@ -3672,7 +3684,7 @@ details[open]>summary .savingsFoldChevron::before,
     </select></div>
     <div id="shortTransferWalletRow"><label for="shortTransferWallet" id="shortTransferWalletLabel">资金来源账户</label><select id="shortTransferWallet"></select></div>
     <div id="shortTransferDestinationRow" style="display:none"><label for="shortTransferDestination">转入储蓄账户</label><select id="shortTransferDestination"></select></div>
-    <div><label for="shortTransferAmount">金额</label><input id="shortTransferAmount" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00"></div>
+    <div><label for="shortTransferAmount">金额</label><input id="shortTransferAmount" type="text" inputmode="decimal" autocomplete="off" enterkeyhint="next" placeholder="0.00"></div>
     <div><label for="shortTransferDate">实际日期</label><input id="shortTransferDate" type="date"></div>
     <div><label for="shortTransferNote">用途备注</label><input id="shortTransferNote" maxlength="80" placeholder="可选"></div>
   </div>
@@ -11138,6 +11150,25 @@ function openBankFromShort(id){
   bankDepositName.value=a.name+" 转存";
   refreshBankDepositForm();
 }
+// Form previews are read-only. Reuse an open form's ledger snapshot for
+// keystrokes; every actual save still uses the live, validated ledger.
+const shortFormSnapshots=new WeakMap();
+function resetShortForm(sheet){shortFormSnapshots.delete(sheet);}
+function shortFormRead(sheet,date,key,work){
+  let entry=shortFormSnapshots.get(sheet);
+  if(!entry||entry.state!==S||entry.tx!==S.tx||entry.count!==S.tx.length||entry.date!==date){
+    entry={state:S,tx:S.tx,count:S.tx.length,date,values:new Map()};
+    shortFormSnapshots.set(sheet,entry);
+  }
+  if(!entry.values.has(key))entry.values.set(key,readView(work));
+  return entry.values.get(key);
+}
+function shortDecimal(raw){return /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(String(raw).trim());}
+function shortSetText(el,value){if(el.textContent!==value)el.textContent=value;}
+function shortSetOptions(el,html,preferred=el.value){
+  if(el._shortOptions!==html){el.innerHTML=html;el._shortOptions=html;}
+  if([...el.options].some(o=>o.value===preferred))el.value=preferred;
+}
 function refreshShortAccountRatePreview(){
   const raw=shortAccountRate.value.trim();
   const target=document.getElementById("shortAccountRatePreview");
@@ -11146,7 +11177,7 @@ function refreshShortAccountRatePreview(){
     return;
   }
   const rate=Number(raw);
-  if(!Number.isFinite(rate)||rate<0||rate>100){
+  if(!shortDecimal(raw)||!Number.isFinite(rate)||rate<0||rate>100){
     target.textContent="请输入 0 至 100 之间的年化百分比。";
     return;
   }
@@ -11158,36 +11189,36 @@ function refreshShortAccountRatePreview(){
 }
 function refreshShortAccountActualHint(){
   const id=shortAccountId.value;
-  const now=id?Math.max(0,shortAccountBalance(id)):0;
-  const raw=document.getElementById("shortAccountActualBalance").value;
+  const now=id?shortFormRead(shortAccountSheet,td(),"balance:"+id,()=>Math.max(0,shortAccountBalance(id))):0;
+  const raw=document.getElementById("shortAccountActualBalance").value.trim();
   const hint=document.getElementById("shortAccountActualHint");
   const method=document.getElementById("shortAccountBalanceMethod").value;
-  if(raw===""||!Number.isFinite(Number(raw))||Number(raw)<0){
-    hint.textContent="请输入非负的实际余额（精确到分）。";
+  refreshShortAccountRatePreview();
+  if(raw===""||!shortDecimal(raw)||!Number.isFinite(Number(raw))||Number(raw)<0){
+    shortSetText(hint,"当前余额 "+M(now)+" · 输入实际余额");
     return;
   }
   const target=Math.round(Number(raw)*100)/100;
   const delta=Math.round((target-now)*100)/100;
-  const available=combinedSavingsAvailable(td());
+  if(Math.abs(delta)<.005){shortSetText(hint,"当前余额 "+M(now));return;}
+  const available=method==="correction"?null:shortFormRead(shortAccountSheet,td(),"available",()=>combinedSavingsAvailable(td()));
   const split=method==="combined"&&delta>0?combinedSavingSplit(delta,available):null;
   const source=method==="ordinary"?`与普通储蓄余额互转，可用普通储蓄 ${M(available.saving)}`
     :method==="combined"?(delta>0
       ?`来源：普通储蓄 ${M(split.saving)} + 日常支出 ${M(split.pocket)}；当前合计可用 ${M(available.total)}${split.valid?"":"，余额不足，请缩减金额或调整来源"}`
       :"取回金额将转入普通储蓄余额")
     :"只校准已记账的短期储蓄资产，不计新收入或本期净攒金额";
-  hint.textContent=`当前记账余额 ${M(now)} → 拟改为 ${M(target)}。`
-    +(Math.abs(delta)<.005?"余额无变化，仅保存账户信息。"
-      :`${delta>0?"补记增加":"核减差额"} ${M(Math.abs(delta))}；${source}，保存时自动生成可追溯流水。`);
-  refreshShortAccountRatePreview();
+  shortSetText(hint,`${M(now)} → ${M(target)} · ${delta>0?"+":"−"}${M(Math.abs(delta))}；${source}。`);
 }
 function openShortAccount(id=""){
   const a=(S.shortAccounts||[]).find(x=>x.id===id);
   if(id&&!a)return msg("账户已删除");
+  resetShortForm(shortAccountSheet);
   shortAccountId.value=id;
   document.getElementById("shortAccountName").value=a?.name||"";
   shortAccountRate.value=a?.annualRate===null||a?.annualRate===undefined?"":a.annualRate;
   document.getElementById("shortAccountActualBalance").value=
-    id?Math.max(0,shortAccountBalance(id)).toFixed(2):"0.00";
+    id?shortFormRead(shortAccountSheet,td(),"balance:"+id,()=>Math.max(0,shortAccountBalance(id))).toFixed(2):"0.00";
   document.getElementById("shortAccountBalanceMethod").value="correction";
   shortAccountSheetTitle.textContent=a?"编辑短期储蓄账户及余额":"新增短期储蓄账户";
   deleteShortAccountBtn.style.display=a?"block":"none";
@@ -11222,8 +11253,8 @@ saveShortAccount.onclick=()=>{
   const method=document.getElementById("shortAccountBalanceMethod").value;
   const rawActual=Number(field);
   if(!name)return msg("请输入账户名称");
-  if(rate!==null&&(!Number.isFinite(rate)||rate<0||rate>100))return msg("参考年化收益率请输入 0 至 100 之间的数字");
-  if(field===""||!Number.isFinite(rawActual)||rawActual<0||Math.abs(rawActual-Math.round(rawActual*100)/100)>.00001)
+  if(rate!==null&&(!shortDecimal(raw)||!Number.isFinite(rate)||rate<0||rate>100))return msg("参考年化收益率请输入 0 至 100 之间的数字");
+  if(!shortDecimal(field)||!Number.isFinite(rawActual)||rawActual<0||Math.abs(rawActual-Math.round(rawActual*100)/100)>.00001)
     return msg("请填写非负的实际余额，最多保留两位小数");
   const actual=Math.round(rawActual*100)/100;
   const previousAccount=id?S.shortAccounts.find(x=>x.id===id):null;
@@ -11379,30 +11410,30 @@ function shortWalletFundingValid(fromDate,ids=[]){
 function openShortTransfer(id="",action="out"){return readView(()=>openShortTransferRead(id,action));}
 function openShortTransferRead(id="",action="out"){
   if(!activeShortAccounts().length){openShortAccount();return;}
-  shortTransferAccount.innerHTML=activeShortAccounts().map(a=>`<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("");
-  if(id)shortTransferAccount.value=id;
+  resetShortForm(shortTransferSheet);
+  shortSetOptions(shortTransferAccount,activeShortAccounts().map(a=>`<option value="${esc(a.id)}">${esc(a.name)}</option>`).join(""),id||activeShortAccounts()[0].id);
   shortTransferAction.value=action;shortTransferAmount.value="";
   shortTransferDate.value=td();shortTransferNote.value="";
-  shortTransferWallet.innerHTML=shortWalletAccountOptions("",td());
-  updateShortTransferHint();syncDateDisplays();
+  shortTransferWallet.value="";
+  updateShortTransferHint();syncDateDisplays(shortTransferSheet);
   shortTransferSheet.classList.add("show");
 }
 function updateShortTransferHint(){return readView(()=>updateShortTransferHintRead());}
 function updateShortTransferHintRead(){
   const date=shortTransferDate.value||td();
-  const balance=shortAccountBalance(shortTransferAccount.value,date),action=shortTransferAction.value;
+  const accountId=shortTransferAccount.value,action=shortTransferAction.value;
+  const balance=shortFormRead(shortTransferSheet,date,"balance:"+accountId,()=>shortAccountBalance(accountId,date));
   const hasChannel=action==="in"||action==="out";
   const dest=document.getElementById("shortTransferDestination");
   const priorDest=dest.value;
   document.getElementById("shortTransferDestinationRow").style.display=action==="move"?"block":"none";
-  dest.innerHTML=activeShortAccounts().filter(a=>a.id!==shortTransferAccount.value).map(a=>`<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("");
-  if([...dest.options].some(o=>o.value===priorDest))dest.value=priorDest;
+  if(action==="move")shortSetOptions(dest,activeShortAccounts().filter(a=>a.id!==accountId).map(a=>`<option value="${esc(a.id)}">${esc(a.name)}</option>`).join(""),priorDest);
   shortTransferWalletRow.style.display=hasChannel?"block":"none";
   shortTransferWalletLabel.textContent=action==="in"?"实际转出账户":"实际转回账户";
   const selected=shortTransferWallet.value;
-  shortTransferWallet.innerHTML=shortWalletAccountOptions(selected,date);
-  const wallet=Wallets.account(shortTransferWallet.value);
-  const walletLabel=wallet?`，${wallet.name} 当前 ${M(Wallets.balanceAt(wallet.id,date))}`:"";
+  if(hasChannel)shortSetOptions(shortTransferWallet,shortFormRead(shortTransferSheet,date,"walletOptions",()=>shortWalletAccountOptions("",date)),selected);
+  const wallet=hasChannel?Wallets.account(shortTransferWallet.value):null;
+  const walletLabel=wallet?`，${wallet.name} 当前 ${M(shortFormRead(shortTransferSheet,date,"wallet:"+wallet.id,()=>Wallets.balanceAt(wallet.id,date)))}`:"";
   const note=action==="move"?"储蓄账户直接调拨，支付渠道及普通储蓄保持原额":action==="in"?"普通储蓄转入锁定账户，资金渠道同步扣减":action==="out"?"锁定账户资金转回普通储蓄，到账渠道同步增加":action==="interest"?"仅登记到账收益":"属于主动储蓄取用，同时记录消费";
   shortTransferHint.textContent=`${date} 锁定账户余额 ${M(balance)}${walletLabel}。 ${note}。`+(date>td()?" 未来日期到期后才更新余额。":"");
 }
@@ -11415,7 +11446,7 @@ saveShortTransfer.onclick=()=>{
   const amount=Math.round(N(shortTransferAmount.value)*100)/100;
   const date=shortTransferDate.value||td(),note=shortTransferNote.value.trim();
   if(!activeShortAccounts().some(a=>a.id===accountId))return msg("请选择储蓄账户");
-  if(!Number.isFinite(amount)||amount<=0)return msg("请输入有效金额");
+  if(!shortDecimal(shortTransferAmount.value)||!Number.isFinite(amount)||amount<=0)return msg("请输入有效金额");
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return msg("请选择有效日期");
   if(action==="in"&&amount>combinedSavingsAvailable(date).saving+0.005)return msg(`该日期储蓄余额可转入 ${M(combinedSavingsAvailable(date).saving)}`);
   if(action!=="in"&&action!=="interest"&&amount>shortAccountBalance(accountId,date)+0.005)
@@ -13195,7 +13226,8 @@ function refreshExtraSavingCombinedPreview(){
   const funding=extraSavingFunding.value;
   el.style.display=locked&&funding!=="new"&&funding!=="existing"?"block":"none";
   if(!locked||funding==="new"||funding==="existing")return;
-  const f=combinedSavingsAvailable(extraSavingDate.value||td());
+  const date=extraSavingDate.value||td();
+  const f=shortFormRead(extraSavingSheet,date,"available",()=>combinedSavingsAvailable(date));
   const amount=Math.round(N(extraSavingAmount.value)*100)/100;
   if(funding==="combined"){
     const split=combinedSavingSplit(amount,f);
@@ -13204,24 +13236,26 @@ function refreshExtraSavingCombinedPreview(){
     el.textContent=funding==="saving"?`已有储蓄可转 ${M(f.saving)}`:`日常支出可转 ${M(f.pocket)}`;
   }
 }
-function refreshExtraSavingDestination(){
+function refreshExtraSavingDestination(preferredAccount){
+  return readView(()=>refreshExtraSavingDestinationRead(typeof preferredAccount==="string"?preferredAccount:null));
+}
+function refreshExtraSavingDestinationRead(preferredAccount){
   const locked=extraSavingDestination.value==="short";
   extraSavingShortFields.style.display=locked?"block":"none";
   if(locked){
-    const selected=extraSavingAccount.value;
-    extraSavingAccount.innerHTML=activeShortAccounts()
+    const accounts=activeShortAccounts();
+    const selected=preferredAccount??extraSavingAccount.value;
+    shortSetOptions(extraSavingAccount,accounts
       .map(a=>`<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("")
-      +'<option value="__new__">＋ 新建一个锁定储蓄账户</option>';
-    if(selected&&[...extraSavingAccount.options].some(o=>o.value===selected)){
-      extraSavingAccount.value=selected;
-    }else if(!activeShortAccounts().length){
-      extraSavingAccount.value="__new__";
-    }
+      +'<option value="__new__">＋ 新建一个锁定储蓄账户</option>',selected||accounts[0]?.id||"__new__");
+    if(!accounts.length)extraSavingAccount.value="__new__";
   }
   extraSavingNewAccountRow.style.display=locked&&extraSavingAccount.value==="__new__"?"block":"none";
   const source=extraSavingFunding.value;
-  const oldWallet=extraSavingWallet.value;
-  extraSavingWallet.innerHTML=shortWalletAccountOptions(oldWallet,extraSavingDate.value||td());
+  if(locked){
+    const date=extraSavingDate.value||td();
+    shortSetOptions(extraSavingWallet,shortFormRead(extraSavingSheet,date,"walletOptions",()=>shortWalletAccountOptions("",date)));
+  }
   refreshExtraSavingCombinedPreview();
   extraSavingDestinationHint.textContent=!locked
     ?"额外存下的资金进入储蓄余额，仍按现有规则参与超支兜底；已计入的资金不要重复记为新增。"
@@ -13237,6 +13271,7 @@ function refreshExtraSavingDestination(){
   if(extraSavingDate.value>td())extraSavingDestinationHint.textContent+=" 未来日期按待生效计划保存，不会提前改变现在的余额。";
 }
 function openExtraSaving(destination="ordinary",accountId=""){
+  resetShortForm(extraSavingSheet);
   extraSavingDate.value=td();
   extraSavingDate.removeAttribute("max");
   extraSavingAmount.value="";
@@ -13246,12 +13281,8 @@ function openExtraSaving(destination="ordinary",accountId=""){
   extraSavingNewAccount.value="";
   extraSavingFunding.value=destination==="short"?"combined":"new";
   extraSavingWallet.value="";
-  refreshExtraSavingDestination();
-  if(accountId&&[...extraSavingAccount.options].some(x=>x.value===accountId)){
-    extraSavingAccount.value=accountId;
-    refreshExtraSavingDestination();
-  }
-  syncDateDisplays();
+  refreshExtraSavingDestination(accountId);
+  syncDateDisplays(extraSavingSheet);
   extraSavingSheet.classList.add("show");
 }
 extraSavingDestination.addEventListener("change",()=>{
@@ -13270,7 +13301,7 @@ saveExtraSaving.onclick=()=>{
   const locked=extraSavingDestination.value==="short";
   const source=locked?extraSavingFunding.value:"new";
 
-  if(!Number.isFinite(amount)||amount<=0)return msg("请输入有效的额外储蓄金额");
+  if(!shortDecimal(extraSavingAmount.value)||!Number.isFinite(amount)||amount<=0)return msg("请输入有效的额外储蓄金额");
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return msg("请选择有效的转入日期");
 
   let accountId="",newAccount=null;
@@ -15515,6 +15546,39 @@ document.addEventListener("focusin",e=>{
   if(e.target.matches?.('input[type="date"]'))syncOneDateDisplay(e.target);
 });
 
+// Keep the active savings sheet above the software keyboard without moving
+// the background page. Native scrolling and selection remain available.
+(function(){
+  const vv=window.visualViewport;
+  if(!vv)return;
+  const selector="#shortAccountSheet,#shortTransferSheet,#extraSavingSheet";
+  let frame=0;
+  function fit(){
+    cancelAnimationFrame(frame);
+    frame=requestAnimationFrame(()=>{
+      document.querySelectorAll(selector).forEach(sheet=>{
+        const active=sheet.classList.contains("show")&&sheet.contains(document.activeElement)
+          &&document.activeElement.matches('input:not([type="date"]):not([type="hidden"])');
+        const bottom=active?Math.max(0,window.innerHeight-vv.height-vv.offsetTop):0;
+        if(bottom>60){
+          sheet.style.bottom=bottom+"px";
+          sheet.style.setProperty("--short-form-viewport",Math.max(120,vv.height-12)+"px");
+          const field=document.activeElement,card=sheet.querySelector(".sheetCard");
+          const fr=field.getBoundingClientRect(),cr=card.getBoundingClientRect();
+          if(fr.bottom>cr.bottom-16)card.scrollTop+=fr.bottom-cr.bottom+16;
+          else if(fr.top<cr.top+10)card.scrollTop-=cr.top-fr.top+10;
+        }else{
+          sheet.style.removeProperty("bottom");
+          sheet.style.removeProperty("--short-form-viewport");
+        }
+      });
+    });
+  }
+  vv.addEventListener("resize",fit,{passive:true});
+  vv.addEventListener("scroll",fit,{passive:true});
+  document.addEventListener("focusin",fit);
+  document.addEventListener("focusout",fit);
+})();
 enhanceDateInputs();
 enhanceCollapsibleSections();
 initSavingFoldUI();
