@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-185";
+  const build="10-186";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -2789,7 +2789,7 @@ details[open]>summary .savingsFoldChevron::before,
               <span>短期储蓄</span><strong id="bankReminderShortAmount">¥0</strong><span class="savingsFoldSpacer" aria-hidden="true"></span>
             </div>
             <details class="ordinaryLedgerDetails savingsCurrentChild" id="ordinaryLedgerDetails">
-              <summary><span>普通储蓄余额</span><strong id="ordinarySavingLedgerHeader">¥0</strong><span class="savingsFoldChevron ordinaryLedgerChevron" aria-hidden="true"></span></summary>
+              <summary><span>待转存余额 · 历史明细</span><strong id="ordinarySavingLedgerHeader">¥0</strong><span class="savingsFoldChevron ordinaryLedgerChevron" aria-hidden="true"></span></summary>
               <div class="ordinaryLedgerContents">
                 <div class="ordinaryCompactActions">
                   <button type="button" class="ordinaryMinorAction" onclick="openOrdinaryBalanceEditor()">校准余额</button>
@@ -2871,7 +2871,7 @@ details[open]>summary .savingsFoldChevron::before,
         <details class="savingsChangeDisclosure">
           <summary>查看储蓄变化构成<span aria-hidden="true">⌄</span></summary>
           <div class="summaryGroup">
-            <div class="summaryRow"><span>普通储蓄净变化</span><strong id="savingGrowthOrdinary">¥0</strong></div>
+            <div class="summaryRow"><span>待转存余额变化</span><strong id="savingGrowthOrdinary">¥0</strong></div>
             <div class="summaryRow"><span>短期储蓄净变化</span><strong id="savingGrowthShort">¥0</strong></div>
             <div class="summaryRow"><span>银行新增储蓄</span><strong id="savingGrowthBank">¥0</strong></div>
             <div class="summaryRow"><span>待决定转存零花</span><strong id="savingGrowthPending">¥0</strong></div>
@@ -3661,11 +3661,12 @@ details[open]>summary .savingsFoldChevron::before,
       <label for="shortAccountBalanceMethod">余额变化的记账方式</label>
       <select id="shortAccountBalanceMethod">
         <option value="correction">账实校准（余额修正）</option>
-        <option value="ordinary">从普通储蓄转入 / 取回</option>
-        <option value="combined">从普通储蓄与日常支出余额合并转入</option>
+        <option value="combined">实际转账（支付渠道联动）</option>
+        <option value="ordinary">仅使用待转存余额</option>
       </select>
     </div>
   </div>
+  <div id="shortAccountWalletRow" style="display:none;margin-top:10px"><label id="shortAccountWalletLabel" for="shortAccountWallet">实际转出渠道</label><select id="shortAccountWallet"></select></div>
   <p class="note" id="shortAccountActualHint" style="margin-top:9px"></p>
   <p class="note" id="shortAccountRatePreview" style="margin-top:9px"></p>
   
@@ -3673,12 +3674,12 @@ details[open]>summary .savingsFoldChevron::before,
   <button class="danger" id="deleteShortAccountBtn" type="button" style="display:none;width:100%;margin-top:10px">删除此短期储蓄账户</button>
 </div></div>
 <div class="sheet" id="shortTransferSheet"><div class="sheetCard">
-  <h2 class="sheetTitle">锁定储蓄取用</h2>
+  <h2 class="sheetTitle">短期储蓄转账</h2>
   <div class="formGrid one">
     <div><label for="shortTransferAccount">储蓄账户</label><select id="shortTransferAccount"></select></div>
     <div><label for="shortTransferAction">记录类型</label><select id="shortTransferAction">
       <option value="out">取回储蓄余额</option>
-      <option value="in">从普通储蓄转入</option>
+      <option value="in">从支付渠道转入</option>
       <option value="move">转至其他锁定储蓄账户</option>
       <option value="interest">实际到账收益</option><option value="spend">动用储蓄消费</option>
     </select></div>
@@ -11012,12 +11013,12 @@ function renderOrdinaryCycleTransferReminder(){
   if(saving&&shortAccount&&saving.nextElementSibling!==shortAccount)shortAccount.before(saving);
   for(const loc of ["Home","Saving"]){
     const card=document.getElementById("ordinaryTransfer"+loc+"Card");
-    card.style.display=reminder.visible?"":"none";
+    card.style.display=loc==="Saving"&&reminder.visible?"":"none";
     if(!reminder.visible)continue;
     document.getElementById("ordinaryTransfer"+loc+"Title").textContent=
-      "普通储蓄待转存";
+      "待转存资金";
     document.getElementById("ordinaryTransfer"+loc+"Meta").textContent=
-      `${reminder.closedAt} 当前普通储蓄 · 待转存 ${M(reminder.ordinary)}`;
+      `${reminder.closedAt} · 可转存 ${M(reminder.ordinary)}`;
   }
 }
 
@@ -11130,7 +11131,7 @@ function renderShortAccounts(){
     <summary class="shortAccountLineTop savingsAccountFoldSummary"><span class="name">${esc(a.name)}</span>
       <span class="savingsAccountSummaryEnd"><strong>${M(shortAccountBalance(a.id))}</strong><span class="savingsFoldChevron" aria-hidden="true"></span></span></summary>
     <div class="shortAccountLineSub"><span class="small">默认锁定${futureCount?` · ${futureCount} 笔待生效`:""}${rateMeta}</span><span>
-      <button type="button" onclick="openExtraSaving('short','${a.id}')">转入</button>
+      <button type="button" onclick="openShortTransfer('${a.id}','in')">转入</button>
       <button type="button" onclick="openShortTransfer('${a.id}','out')">取出</button>
       <button type="button" onclick="openBankFromShort('${a.id}')">转存</button>
       <button type="button" onclick="openShortAccount('${a.id}')">编辑余额 / 账户</button>
@@ -11194,6 +11195,8 @@ function refreshShortAccountActualHint(){
   const hint=document.getElementById("shortAccountActualHint");
   const method=document.getElementById("shortAccountBalanceMethod").value;
   refreshShortAccountRatePreview();
+  const walletRow=document.getElementById("shortAccountWalletRow");
+  walletRow.style.display="none";
   if(raw===""||!shortDecimal(raw)||!Number.isFinite(Number(raw))||Number(raw)<0){
     shortSetText(hint,"当前余额 "+M(now)+" · 输入实际余额");
     return;
@@ -11201,6 +11204,16 @@ function refreshShortAccountActualHint(){
   const target=Math.round(Number(raw)*100)/100;
   const delta=Math.round((target-now)*100)/100;
   if(Math.abs(delta)<.005){shortSetText(hint,"当前余额 "+M(now));return;}
+  const actualTransfer=method!=="correction";
+  const walletSelect=document.getElementById("shortAccountWallet");
+  if(actualTransfer){
+    walletRow.style.display="block";
+    document.getElementById("shortAccountWalletLabel").textContent=delta>0?"实际转出渠道":"实际到账渠道";
+    shortSetOptions(walletSelect,shortFormRead(shortAccountSheet,td(),"walletOptions",()=>shortWalletAccountOptions("",td())),walletSelect.value);
+  }
+  const wallet=actualTransfer?Wallets.account(walletSelect.value):null;
+  const channel=wallet?shortFormRead(shortAccountSheet,td(),"wallet:"+wallet.id,()=>Wallets.balanceAt(wallet.id,td())):0;
+  const channelHint=actualTransfer?(wallet?`；${wallet.name} ${M(channel)} → ${M(channel-delta)}${delta>0&&channel<delta-.005?"（余额不足）":""}`:"；请选择实际支付渠道"):"";
   const available=method==="correction"?null:shortFormRead(shortAccountSheet,td(),"available",()=>combinedSavingsAvailable(td()));
   const split=method==="combined"&&delta>0?combinedSavingSplit(delta,available):null;
   const source=method==="ordinary"?`与普通储蓄余额互转，可用普通储蓄 ${M(available.saving)}`
@@ -11208,7 +11221,7 @@ function refreshShortAccountActualHint(){
       ?`来源：普通储蓄 ${M(split.saving)} + 日常支出 ${M(split.pocket)}；当前合计可用 ${M(available.total)}${split.valid?"":"，余额不足，请缩减金额或调整来源"}`
       :"取回金额将转入普通储蓄余额")
     :"只校准已记账的短期储蓄资产，不计新收入或本期净攒金额";
-  shortSetText(hint,`${M(now)} → ${M(target)} · ${delta>0?"+":"−"}${M(Math.abs(delta))}；${source}。`);
+  shortSetText(hint,`${M(now)} → ${M(target)} · ${delta>0?"+":"−"}${M(Math.abs(delta))}；${source}${channelHint}。`);
 }
 function openShortAccount(id=""){
   const a=(S.shortAccounts||[]).find(x=>x.id===id);
@@ -11219,7 +11232,8 @@ function openShortAccount(id=""){
   shortAccountRate.value=a?.annualRate===null||a?.annualRate===undefined?"":a.annualRate;
   document.getElementById("shortAccountActualBalance").value=
     id?shortFormRead(shortAccountSheet,td(),"balance:"+id,()=>Math.max(0,shortAccountBalance(id))).toFixed(2):"0.00";
-  document.getElementById("shortAccountBalanceMethod").value="correction";
+  document.getElementById("shortAccountBalanceMethod").value="combined";
+  document.getElementById("shortAccountWallet").value="";
   shortAccountSheetTitle.textContent=a?"编辑短期储蓄账户及余额":"新增短期储蓄账户";
   deleteShortAccountBtn.style.display=a?"block":"none";
   refreshShortAccountActualHint();
@@ -11244,6 +11258,7 @@ deleteShortAccountBtn.onclick=deleteShortAccount;
 shortAccountRate.addEventListener("input",refreshShortAccountRatePreview);
 document.getElementById("shortAccountActualBalance").addEventListener("input",refreshShortAccountActualHint);
 document.getElementById("shortAccountBalanceMethod").addEventListener("change",refreshShortAccountActualHint);
+document.getElementById("shortAccountWallet").addEventListener("change",refreshShortAccountActualHint);
 saveShortAccount.onclick=()=>{
   const id=shortAccountId.value;
   const name=document.getElementById("shortAccountName").value.trim();
@@ -11268,6 +11283,9 @@ saveShortAccount.onclick=()=>{
   if(split&&!split.valid)
     return msg(`合并可转入 ${M(available.total)}，其中普通储蓄 ${M(available.saving)}、日常支出 ${M(available.pocket)}。`);
 
+  const walletId=document.getElementById("shortAccountWallet").value;
+  if(Math.abs(delta)>.005&&method!=="correction"&&!Wallets.account(walletId))return msg("请选择实际转账渠道；账实校准请单独选择。");
+  if(delta>.005&&method!=="correction"&&Wallets.balanceAt(walletId,td())<delta-.005)return msg("实际转出渠道余额不足");
   const oldAccount=previousAccount?{...previousAccount}:null;
   const accountId=id||("sa"+Date.now()+Math.random().toString(36).slice(2,5));
   const oldTransactions=[...S.tx];
@@ -11281,8 +11299,9 @@ saveShortAccount.onclick=()=>{
     S.shortAccounts.push(account);
   }
 
+  let event=null;
   if(Math.abs(delta)>.005){
-    const event=(method==="ordinary"||method==="combined")
+    event=(method==="ordinary"||method==="combined")
       ?{id:"sh"+Date.now()+Math.random().toString(36).slice(2,5),
         date:td(),type:"short_transfer",shortAccountId:accountId,
         direction:delta>0?"in":"out",amount:Math.abs(delta),
@@ -11295,16 +11314,19 @@ saveShortAccount.onclick=()=>{
         date:td(),type:"short_balance_adjustment",shortAccountId:accountId,
         amount:Math.abs(delta),delta,priorBalance:before,targetBalance:actual,
         note:previousAccount?"账户实际余额校准":"账户初始余额登记"};
+    if(event.type==="short_transfer")event[delta>0?"walletFromAccountId":"walletToAccountId"]=walletId;
     S.tx.push(event);
   }
   const valid=shortLedgerValid(accountId)
-    &&walletFundingRemainsCovered(beforeWallet,walletFundingSnapshots(dates));
+    &&walletFundingRemainsCovered(beforeWallet,walletFundingSnapshots(dates))
+    &&(!event?.walletFromAccountId||shortWalletFundingValid(td(),[event.walletFromAccountId]));
   if(!valid){
     S.tx=oldTransactions;
     if(previousAccount)Object.assign(previousAccount,oldAccount);
     else S.shortAccounts=S.shortAccounts.filter(x=>x.id!==accountId);
     return msg("余额调整会导致某日期的账户或普通储蓄不足，请核对已有转存、消费和未来计划。");
   }
+  if(event?.type==="short_transfer")applyShortWalletAllocation(event);
   save();closeSheet("shortAccountSheet");render();
   msg(Math.abs(delta)>.005
     ?`账户已调整为 ${M(actual)}；差额 ${delta>0?"+":"−"}${M(Math.abs(delta))} 已记入${method==="ordinary"?"普通储蓄互转":method==="combined"?"合并资金转入":"账实校准"}流水。`
@@ -11433,14 +11455,19 @@ function updateShortTransferHintRead(){
   const selected=shortTransferWallet.value;
   if(hasChannel)shortSetOptions(shortTransferWallet,shortFormRead(shortTransferSheet,date,"walletOptions",()=>shortWalletAccountOptions("",date)),selected);
   const wallet=hasChannel?Wallets.account(shortTransferWallet.value):null;
-  const walletLabel=wallet?`，${wallet.name} 当前 ${M(shortFormRead(shortTransferSheet,date,"wallet:"+wallet.id,()=>Wallets.balanceAt(wallet.id,date)))}`:"";
-  const note=action==="move"?"储蓄账户直接调拨，支付渠道及普通储蓄保持原额":action==="in"?"普通储蓄转入锁定账户，资金渠道同步扣减":action==="out"?"锁定账户资金转回普通储蓄，到账渠道同步增加":action==="interest"?"仅登记到账收益":"属于主动储蓄取用，同时记录消费";
-  shortTransferHint.textContent=`${date} 锁定账户余额 ${M(balance)}${walletLabel}。 ${note}。`+(date>td()?" 未来日期到期后才更新余额。":"");
+  const amount=Math.max(0,Math.round(N(shortTransferAmount.value)*100)/100);
+  const channel=wallet?shortFormRead(shortTransferSheet,date,"wallet:"+wallet.id,()=>Wallets.balanceAt(wallet.id,date)):0;
+  const walletLabel=wallet?`，${wallet.name} ${M(channel)}${amount>0?` → ${M(channel+(action==="in"?-amount:amount))}`:""}`:"";
+  const split=action==="in"?combinedSavingSplit(amount,shortFormRead(shortTransferSheet,date,"available",()=>combinedSavingsAvailable(date))):null;
+  const splitHint=split&&amount>0?` 待转存余额 ${M(split.saving)}，零花钱 ${M(split.pocket)}。${split.valid?"":"可用预算不足。"}`:"";
+  const note=action==="move"?"储蓄账户直接调拨，支付渠道及普通储蓄保持原额":action==="in"?"先使用待转存余额，再使用零花钱；支付渠道扣除全额":action==="out"?"到账渠道增加全额，可继续转账":action==="interest"?"仅登记到账收益":"属于主动储蓄取用，同时记录消费";
+  shortTransferHint.textContent=`${date} 锁定账户余额 ${M(balance)}${walletLabel}。 ${note}。${splitHint}`+(date>td()?" 未来日期到期后才更新余额。":"");
 }
 shortTransferAccount.addEventListener("change",updateShortTransferHint);
 shortTransferDate.addEventListener("change",updateShortTransferHint);
 shortTransferAction.addEventListener("change",updateShortTransferHint);
 shortTransferWallet.addEventListener("change",updateShortTransferHint);
+shortTransferAmount.addEventListener("input",updateShortTransferHint);
 saveShortTransfer.onclick=()=>{
   const accountId=shortTransferAccount.value,action=shortTransferAction.value;
   const amount=Math.round(N(shortTransferAmount.value)*100)/100;
@@ -11448,7 +11475,8 @@ saveShortTransfer.onclick=()=>{
   if(!activeShortAccounts().some(a=>a.id===accountId))return msg("请选择储蓄账户");
   if(!shortDecimal(shortTransferAmount.value)||!Number.isFinite(amount)||amount<=0)return msg("请输入有效金额");
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return msg("请选择有效日期");
-  if(action==="in"&&amount>combinedSavingsAvailable(date).saving+0.005)return msg(`该日期储蓄余额可转入 ${M(combinedSavingsAvailable(date).saving)}`);
+  const split=action==="in"?combinedSavingSplit(amount,combinedSavingsAvailable(date)):null;
+  if(split&&!split.valid)return msg(`该日期可转入 ${M(combinedSavingsAvailable(date).total)}`);
   if(action!=="in"&&action!=="interest"&&amount>shortAccountBalance(accountId,date)+0.005)
     return msg(`该日账户余额为 ${M(Math.max(0,shortAccountBalance(accountId,date)))}`);
   if(action==="move"){
@@ -11472,6 +11500,7 @@ saveShortTransfer.onclick=()=>{
     const walletId=shortTransferWallet.value;
     if(!Wallets.account(walletId))return msg("请选择实际支付渠道；储蓄账户之间转账请使用直接调拨");
     if(walletId)t[action==="in"?"walletFromAccountId":"walletToAccountId"]=walletId;
+    if(split){t.pocketPortion=split.pocket;t.savingPortion=split.saving;t.fundingMode="combined";}
   }
   const priorDates=walletFundingCheckDates(date);
   const priorBudget=walletFundingSnapshots(priorDates);
