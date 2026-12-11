@@ -4081,7 +4081,7 @@ function lightPlanReserveUsageMap(asOf=""){
     .slice()
     .sort((a,b)=>{
       if(String(a.date)!==String(b.date))return String(a.date).localeCompare(String(b.date));
-      if(a.type!==b.type)return a.type==="income"?-1:1;
+      if((a.type==="income")!==(b.type==="income"))return a.type==="income"?-1:1;
       return txStamp(a)-txStamp(b);
     });
 
@@ -12784,7 +12784,7 @@ function livingPayFieldSetup(prefix,t,date,amountId,walletId,onChange){
   const refresh=()=>{
     const amount=Math.max(0,N(document.getElementById(amountId)?.value));
     const prev=link.value||old?.id||"";
-    const choices=S.tx.filter(x=>x.type==="short_spend"&&x.shortAccountId===source.value&&x.date===date
+    const choices=S.tx.filter(x=>x.type==="short_spend"&&!x.settledBillId&&!x.personalPlannedExpenseId&&!x.projectPlannedExpenseId&&x.shortAccountId===source.value&&x.date===date
       &&Math.abs(N(x.amount)-amount)<0.005&&(!livingPaymentOwner(x.id)||livingPaymentOwner(x.id)?.id===t?.id));
     // Existing exact payments are offered explicitly, never silently debited again.
     link.innerHTML='<option value="__new__">'+(old?.livingGenerated?"新建或更新本次储蓄扣款":"新增储蓄扣款")+'</option>'+
@@ -12813,7 +12813,7 @@ function applyLivingPayment(t,prefix,manual,date){
   if(source){
     if(!activeShortAccounts().some(a=>a.id===source)&&old?.shortAccountId!==source)return "请选择有效的储蓄账户";
     if(selected!=="__new__"){
-      payment=S.tx.find(x=>x.id===selected&&x.type==="short_spend"&&x.shortAccountId===source&&x.date===date&&Math.abs(N(x.amount)-manual)<0.005);
+      payment=S.tx.find(x=>x.id===selected&&x.type==="short_spend"&&!x.settledBillId&&!x.personalPlannedExpenseId&&!x.projectPlannedExpenseId&&x.shortAccountId===source&&x.date===date&&Math.abs(N(x.amount)-manual)<0.005);
       if(!payment||(livingPaymentOwner(payment.id)&&livingPaymentOwner(payment.id)?.id!==t.id))return "已有支付流水金额或归属已变化，请重新选择";
     }else if(old?.livingGenerated){
       payment={...old,shortAccountId:source,amount:manual,date};
