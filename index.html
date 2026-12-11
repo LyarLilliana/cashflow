@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-186";
+  const build="10-187";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -4077,7 +4077,7 @@ function lightPlanReserveUsageMap(asOf=""){
   const releasedByExpense={};
   const plans=new Map((S.plannedExpenses||[]).map(x=>[x.id,x]));
   const events=S.tx
-    .filter(t=>(!asOf||!t.date||t.date<=asOf)&&(t.type==="income"||(t.type==="expense"&&t.personalPlannedExpenseId)))
+    .filter(t=>(!asOf||!t.date||t.date<=asOf)&&(t.type==="income"||(["expense","short_spend"].includes(t.type)&&t.personalPlannedExpenseId)))
     .slice()
     .sort((a,b)=>{
       if(String(a.date)!==String(b.date))return String(a.date).localeCompare(String(b.date));
@@ -4095,7 +4095,7 @@ function lightPlanReserveUsageMap(asOf=""){
 
     const pid=t.personalPlannedExpenseId||"";
     const available=Math.max(0,N(pools[pid]));
-    const draw=Math.min(Math.max(0,N(t.amount)),available);
+    const draw=t.type==="short_spend"?0:Math.min(Math.max(0,N(t.amount)),available);
     byExpense[t.id]=draw;
 
     // 完成购买时，将实际付款以外的预留释放到零花钱。
@@ -4283,12 +4283,13 @@ function cyclePocketSnapshot(incomeTx,postedEffectsOverride=null,beforeExclusive
   const cycleTx=cycleTransactionsForIncome(incomeTx,beforeExclusive,beforeStamp);
 
   const expenses=cycleTx.filter(t=>t.type==="expense");
+  const linkedShortPayments=cycleTx.filter(t=>t.type==="short_spend"&&(t.settledBillId||t.personalPlannedExpenseId));
   const billReleases=billReleaseEvents().filter(t=>t.cycleIncomeId===incomeTx.id
     &&t.date<=td()&&beforeCycleCutoff(t,beforeExclusive,beforeStamp));
   // The posting engine passes its effects to avoid recursive accounting and
   // to use only spending already posted by the time the cycle closes.
   const postedEffects=postedEffectsOverride
-    ||(billReleases.length||incomeTx.pocketRollover==="carry"||expenses.some(t=>t.bucket==="project"||t.bucket==="bill"||!!t.settledBillId)
+    ||(billReleases.length||incomeTx.pocketRollover==="carry"||linkedShortPayments.some(t=>t.settledBillId)||expenses.some(t=>t.bucket==="project"||t.bucket==="bill"||!!t.settledBillId)
       ?accounting().effects:{});
   const projectEffects=postedEffects;
   const settlements=cycleTx.filter(t=>t.type==="living_settlement");
@@ -4300,7 +4301,7 @@ function cyclePocketSnapshot(incomeTx,postedEffectsOverride=null,beforeExclusive
   const extraAllocs=extraIncomes.map(t=>effectiveIncomeAllocation(t));
 
   const plannedSaving=N(baseAlloc.saving)+sm(extraAllocs,x=>N(x.saving));
-  const billReleased=sm(billReleases,t=>N(postedEffects[t.id]?.billReserveReleased));
+  const billReleased=sm([...billReleases,...linkedShortPayments],t=>N(postedEffects[t.id]?.billReserveReleased));
   const pocketInitial=N(baseAlloc.safe)+sm(extraAllocs,x=>N(x.safe));
   const fixedReserved=N(baseAlloc.bills)+sm(extraAllocs,x=>N(x.bills));
   const projectReserved=N(baseAlloc.projectTotal)+sm(extraAllocs,x=>N(x.projectTotal));
@@ -4365,7 +4366,7 @@ function cyclePocketSnapshot(incomeTx,postedEffectsOverride=null,beforeExclusive
   });
   const pocketToSaving=sm(savingTransfers,t=>t.type==="short_transfer"?N(t.pocketPortion):N(t.amount));
   const pocketToProject=sm(projectTransfers,t=>N(t.amount));
-  const lightPlanReleased=sm(expenses,t=>Math.max(0,N(lightReserveUsage.releasedByExpense[t.id])));
+  const lightPlanReleased=sm([...expenses,...linkedShortPayments],t=>Math.max(0,N(lightReserveUsage.releasedByExpense[t.id])));
   const projectSettlementSaving=sm(
     cycleTx.filter(t=>t.type==="project_settlement"),
     t=>N(t.amount)
@@ -4971,7 +4972,15 @@ function accounting(asOf=td()){
       return;
     }
     if(t.type==="short_interest"||t.type==="short_spend"){
-      effects[t.id]={lockedShortAsset:true};
+      let billReleased=0;
+      if(t.type==="short_spend"&&t.settledBillId){
+        const key=billPoolKey(t.settledBillId,t.cycleDueDate||"");
+        billReleased=Math.min(Math.max(0,N(t.amount)),Math.max(0,N(billPools[key])));
+        billPools[key]=Math.max(0,N(billPools[key])-billReleased);refreshBillRaw();
+      }
+      const lightReleased=t.type==="short_spend"?Math.max(0,N(lightReserveUsage.releasedByExpense[t.id])):0;
+      const repaid=billReleased+lightReleased>0?creditPocket(billReleased+lightReleased):0;
+      effects[t.id]={lockedShortAsset:true,billReserveReleased:billReleased,lightPlanReleased:lightReleased,pocketSavingRepaid:repaid};
       return;
     }
     if(t.type==="saving_to_project"){
@@ -6311,7 +6320,7 @@ function billScheduleStep(b,date,n=1){
 function billRecordedCycle(bid,due){
   return S.tx.some(t=>t.cycleDueDate===due&&(
     (t.type==="bill_skip"&&t.billId===bid)||
-    (t.type==="expense"&&billPaymentRefId(t)===bid)));
+    (["expense","short_spend"].includes(t.type)&&billPaymentRefId(t)===bid)));
 }
 function billCycleAmount(b,due){
   return N(b?.schedule?.historyAmounts?.[due]??b?.amount);
@@ -6387,7 +6396,7 @@ function billPaymentRefId(t){
   return t?.settledBillId||((t?.bucket==="bill")?t.refId:"")||"";
 }
 function billPaymentMatchesCycle(t,bid,dueDate){
-  if(t?.type!=="expense"||billPaymentRefId(t)!==bid)return false;
+  if(!["expense","short_spend"].includes(t?.type)||billPaymentRefId(t)!==bid)return false;
   if(t.cycleDueDate)return t.cycleDueDate===dueDate;
   // 兼容更旧流水：缺少 cycleDueDate 时，按付款月份匹配。
   return S.bills.find(b=>b.id===bid)?.schedule?t.date===dueDate:md(t.date)===md(dueDate);
@@ -6427,7 +6436,7 @@ function allBillsBetween(start,end){
     billScheduleDates(b,start,end).forEach(due=>add(b,due));
     S.tx.forEach(t=>{
       if(t.cycleDueDate&&((t.type==="bill_skip"&&t.billId===b.id)||
-        (t.type==="expense"&&billPaymentRefId(t)===b.id)))add(b,t.cycleDueDate);
+        (["expense","short_spend"].includes(t.type)&&billPaymentRefId(t)===b.id)))add(b,t.cycleDueDate);
     });
   });
   (S.billDeferrals||[]).forEach(x=>{const b=S.bills.find(b=>b.id===x.billId);if(b)add(b,x.cycleDueDate)});
@@ -6540,7 +6549,7 @@ function syncCurrentCycleBillReservation(bid){
   if(b){
     const paidRows=S.tx
       .filter(t=>
-        t.type==="expense"
+        ["expense","short_spend"].includes(t.type)
         &&(t.settledBillId===bid||(t.bucket==="bill"&&t.refId===bid))
         &&t.cycleDueDate
         &&t.cycleDueDate>=start
@@ -6860,8 +6869,47 @@ function applyPaymentDelay(restore=false){
 }
 savePaymentDelay.onclick=()=>applyPaymentDelay(false);
 restorePaymentDate.onclick=()=>applyPaymentDelay(true);
+function openBillFundingChoice(bid,dueDate){
+  Wallets.openBillPayment(bid,dueDate);
+  const sheet=document.getElementById("walletBillSheet");
+  const field=document.getElementById("wallet_bill");
+  if(!sheet||!field)return;
+  const row=field.closest(".walletField")||field.parentElement;
+  let source=document.getElementById("billShortFunding");
+  if(!source){
+    const wrap=document.createElement("div");
+    wrap.innerHTML='<label for="billShortFunding">付款来源</label><select id="billShortFunding"></select><div class="note" id="billShortFundingHint"></div>';
+    row.before(wrap);source=document.getElementById("billShortFunding");
+  }
+  source.innerHTML='<option value="">日常资金 / 账单预留</option>'+activeShortAccounts().map(a=>`<option value="${esc(a.id)}">${esc(a.name)} · ${M(shortAccountBalance(a.id))}</option>`).join("");
+  source.value="";
+  const refresh=()=>{
+    row.style.display=source.value?"none":"";
+    const hint=document.getElementById("billShortFundingHint");
+    hint.textContent=source.value?`由该储蓄账户直接支付 ${M(billCycleRemainingAmount(S.bills.find(b=>b.id===bid),dueDate))}`:"";
+  };
+  source.onchange=refresh;refresh();
+  document.getElementById("wallet_billSave").onclick=()=>{
+    if(source.value){payBillFromShort(bid,dueDate,source.value);return;}
+    closeSheet("walletBillSheet");markBillHandled(bid,dueDate,Wallets.selected("bill"));
+  };
+}
+function payBillFromShort(bid,dueDate,shortId){
+  const b=S.bills.find(x=>x.id===bid);
+  if(!b||billSettled(bid,dueDate))return msg("该账单已处理");
+  if(!activeShortAccounts().some(a=>a.id===shortId))return msg("请选择有效的储蓄账户");
+  const date=td(),amount=Math.round(billCycleRemainingAmount(b,dueDate)*100)/100;
+  const available=shortAccountBalance(shortId,date);
+  if(amount<=0||amount>available+.005)return msg("账户可用 "+M(Math.max(0,available))+"，请调整付款来源");
+  const tx={id:"sh"+Date.now(),date,type:"short_spend",shortAccountId:shortId,amount,note:b.name,
+    settledBillId:bid,cycleDueDate:dueDate,billHandledDirect:true,cycleIncomeId:cycleIncomeIdForDate(date)};
+  S.tx.push(tx);
+  if(!shortLedgerValid(shortId)){S.tx=S.tx.filter(t=>t.id!==tx.id);return msg("后续储蓄余额不足，请调整付款来源");}
+  if(b.schedule)syncCurrentCycleBillReservation(bid);
+  save();closeSheet("walletBillSheet");render();msg("账单已从「"+shortSavingsAccountLabel(shortId)+"」支付");
+}
 function markBillHandled(bid,dueDate,walletAccountId){
-  if(walletAccountId===undefined)return Wallets.openBillPayment(bid,dueDate);
+  if(walletAccountId===undefined)return openBillFundingChoice(bid,dueDate);
   const b=S.bills.find(x=>x.id===bid);
   if(!b)return msg("这笔固定账单已经不存在");
   if(billSettled(bid,dueDate))return msg("这个缴纳周期已经支付过了");
@@ -11551,6 +11599,17 @@ function deleteShortRecord(id,alreadyConfirmed=false){
     return msg("删除后其他余额或后续转存资金不足，请先核对后续资金调动");
   }
   applyShortWalletAllocation(t,true);
+  if(t.projectPlannedExpenseSnapshot){
+    const p=S.projects.find(x=>x.id===t.plannedProjectId);
+    if(p){p.plannedExpenses=p.plannedExpenses||[];if(!p.plannedExpenses.some(x=>x.id===t.projectPlannedExpenseId))p.plannedExpenses.push({...t.projectPlannedExpenseSnapshot});}
+  }
+  if(t.personalPlannedExpenseSnapshot){
+    const snap=t.personalPlannedExpenseSnapshot;
+    const item=(S.plannedExpenses||[]).find(x=>x.id===snap.id);
+    if(item&&item.expenseId===t.id)Object.assign(item,{...snap,handledAt:"",expenseId:""});
+    else if(!item)S.plannedExpenses.push({...snap,handledAt:"",expenseId:""});
+  }
+  if(t.settledBillId)syncCurrentCycleBillReservation(t.settledBillId);
   save();render();msg("记录已删除，相关余额已重新计算");
 }
 function refreshProjectRepaySourceHint(){
@@ -11761,7 +11820,7 @@ function spendingBreakdownForRange(start="",end=""){
       return;
     }
 
-    if(t.bucket==="project"){
+    if(t.bucket==="project"||t.plannedProjectId){
       if(t.projectBorrow)daily+=amount;
       else project+=amount;
       return;
@@ -12023,7 +12082,7 @@ function editBill(id){
   billFormField("editBill","Unit").value=q.unit||"day";
   billFormField("editBill","Anchor").value=q.anchor||"actual";
   billFormField("editBill","NextDate").value=q.paused?(q.firstDate||""):(next?.payDate||"");
-  const paid=S.tx.filter(t=>t.type==="expense"&&billPaymentRefId(t)===id)
+  const paid=S.tx.filter(t=>["expense","short_spend"].includes(t.type)&&billPaymentRefId(t)===id)
     .map(t=>t.date).filter(billDateValid).sort().slice(-1)[0];
   billFormField("editBill","LastPayment").textContent=paid?"上次付款："+paid:"";
   refreshBillScheduleFields("editBill");
@@ -12040,7 +12099,7 @@ saveBillEdit.onclick=()=>{
   if(changed){
     const historyAmounts={...(b.schedule?.historyAmounts||{})};
     S.tx.forEach(t=>{
-      if(t.cycleDueDate&&((t.type==="expense"&&billPaymentRefId(t)===b.id)||(t.type==="bill_skip"&&t.billId===b.id)))
+      if(t.cycleDueDate&&((["expense","short_spend"].includes(t.type)&&billPaymentRefId(t)===b.id)||(t.type==="bill_skip"&&t.billId===b.id)))
         historyAmounts[t.cycleDueDate]=billCycleAmount(b,t.cycleDueDate);
       if(t.type==="income")for(const x of t.alloc?.billItems||[])if(x.billId===b.id)
         historyAmounts[x.dueDate]=billCycleAmount(b,x.dueDate);
@@ -14804,6 +14863,8 @@ saveTxEdit.onclick=()=>{
     if(!activeShortAccounts().some(a=>a.id===accountId))return msg("请选择有效的短期储蓄账户");
     if(!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(date))return msg("请选择有效的记录日期");
     if(!Number.isFinite(amount)||amount<=0)return msg("请输入有效的金额");
+    if(t.type==="short_spend"&&(t.settledBillId||t.personalPlannedExpenseId||t.projectPlannedExpenseId)&&date>td())return msg("计划实际付款日期不能晚于今天");
+    if(t.settledBillId&&Math.abs(amount-N(t.amount))>.005)return msg("修改账单付款金额请先撤销流水，再重新支付");
     if(!Number.isFinite(pocketAmount)||pocketAmount<0||pocketAmount>amount)return msg("日常支出转入金额需要介于 0 与总金额之间");
 
     const previous={...t};
@@ -14840,6 +14901,11 @@ saveTxEdit.onclick=()=>{
     }
     applyShortWalletAllocation(previous,true);
     applyShortWalletAllocation(t);
+    if(t.type==="short_spend"&&(t.settledBillId||t.personalPlannedExpenseId||t.projectPlannedExpenseId)){
+      t.cycleIncomeId=cycleIncomeIdForDate(date);
+      const item=(S.plannedExpenses||[]).find(x=>x.id===t.personalPlannedExpenseId&&x.expenseId===t.id);
+      if(item)item.handledAt=date;
+    }
   }else if(t.type==="extra_saving"){
     const date=document.getElementById("editExtraSavingDate").value||t.date||td();
     const amount=Math.round(N(document.getElementById("editExtraSavingAmount").value)*100)/100;
@@ -15057,7 +15123,7 @@ function refreshSpendRefsRead(){
     refRow.style.display="block";
     refLabel.textContent="储蓄账户";
     const date=spendDate.value||td();
-    const accounts=plannedExpensePayment?[]:activeShortAccounts();
+    const accounts=activeShortAccounts();
     spendRef.innerHTML=`<option value="">普通储蓄 · ${M(b.saving)}</option>`+accounts.map(a=>`<option value="short:${esc(a.id)}">${esc(a.name)} · ${M(shortAccountBalance(a.id,date))}</option>`).join("");
     if([...spendRef.options].some(o=>o.value===previousRef))spendRef.value=previousRef;
   }else{
@@ -15115,20 +15181,35 @@ saveSpend.onclick=()=>{
 
   const shortId=selectedSpendShortAccount();
   if(bucket==="saving"&&shortId){
-    if(plannedExpensePayment)return msg("请通过储蓄账户取用或使用普通储蓄核销计划");
+
     if(!activeShortAccounts().some(a=>a.id===shortId))return msg("请选择有效的短期储蓄账户");
     const debit=Math.round(amount*100)/100;
     if(!Number.isFinite(debit)||debit<=0)return msg("请输入有效金额");
     const available=shortAccountBalance(shortId,spendDateValue);
     if(debit>available+0.005)return msg(`账户可用 ${M(Math.max(0,available))}，请调整金额`);
-    const tx={id:"sh"+Date.now(),date:spendDateValue,type:"short_spend",shortAccountId:shortId,amount:debit,note};
+    const tx={id:"sh"+Date.now(),date:spendDateValue,type:"short_spend",shortAccountId:shortId,amount:debit,note,cycleIncomeId:cycleIncomeIdForDate(spendDateValue)};
+    const plan=plannedExpensePayment;
+    let item=null,project=null;
+    if(plan?.kind==="personal"){
+      item=(S.plannedExpenses||[]).find(x=>x.id===plan.plannedId&&["planned","considering"].includes(x.status));
+      if(!item)return msg("计划已处理，请重新打开");
+      tx.personalPlannedExpenseId=item.id;tx.personalPlannedExpenseSnapshot={...item};
+    }else if(plan){
+      project=S.projects.find(x=>x.id===plan.projectId);
+      item=(project?.plannedExpenses||[]).find(x=>x.id===plan.plannedId);
+      if(!item)return msg("专项计划已处理，请重新打开");
+      tx.projectPlannedExpenseId=item.id;tx.projectPlannedExpenseSnapshot={...item};tx.plannedProjectId=project.id;
+    }
     S.tx.push(tx);
     if(!shortLedgerValid(shortId)){
       S.tx=S.tx.filter(t=>t.id!==tx.id);
       return msg("扣款后后续储蓄余额不足，请调整日期或金额");
     }
+    if(project)project.plannedExpenses=project.plannedExpenses.filter(x=>x.id!==item.id);
+    else if(item){item.status="bought";item.handledAt=spendDateValue;item.expenseId=tx.id;}
+    plannedExpensePayment=null;
     save();closeSheet("spendSheet");render();
-    return msg(`已从「${shortSavingsAccountLabel(shortId)}」支付 ${M(debit)}`);
+    return msg(`已从「${shortSavingsAccountLabel(shortId)}」支付 ${M(debit)}${plan?"，计划已完成":""}`);
   }
   if(bucket==="saving"){
     if(b.saving<=0)return msg("当前储蓄余额为 0");
@@ -15160,8 +15241,8 @@ saveSpend.onclick=()=>{
 
   if(
     plannedExpensePayment
-    &&bucket==="project"
-    &&refId===plannedExpensePayment.projectId
+    &&plannedExpensePayment.projectId
+    &&(bucket!=="project"||refId===plannedExpensePayment.projectId)
   ){
     const p=S.projects.find(x=>x.id===plannedExpensePayment.projectId);
     const item=(p?.plannedExpenses||[]).find(x=>x.id===plannedExpensePayment.plannedId);
@@ -15197,6 +15278,7 @@ saveSpend.onclick=()=>{
     projectBorrow,
     projectBorrowTemporary:projectBorrow&&spendBorrowDisposition.value==="temporary",
     projectPlannedExpenseId:projectPlannedExpenseSnapshot?.id||"",
+    plannedProjectId:projectPlannedExpenseSnapshot?plannedExpensePayment.projectId:"",
     projectPlannedExpenseSnapshot,
     personalPlannedExpenseId:personalPlannedExpenseSnapshot?.id||"",
     personalPlannedExpenseSnapshot
@@ -15264,7 +15346,7 @@ function removeTx(id){
   let restoredPlannedExpense=false;
 
   if(target.type==="expense"&&target.projectPlannedExpenseSnapshot){
-    const p=S.projects.find(x=>x.id===target.refId);
+    const p=S.projects.find(x=>x.id===(target.plannedProjectId||target.refId));
     if(p){
       if(!Array.isArray(p.plannedExpenses))p.plannedExpenses=[];
       const snapshot=target.projectPlannedExpenseSnapshot;
