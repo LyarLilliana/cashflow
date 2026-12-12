@@ -1,11 +1,11 @@
-const BUILD = "10-187";
-const CACHE = "safespend-v10-187-upcoming-savings-payments";
+const BUILD = "10-188";
+const CACHE = "safespend-v10-188-living-batch-savings";
 const ASSETS = [
   "./credit.js?v=10-154",
   "./project-transfer.js?v=10-154",
   "./project-wallet.js?v=10-154",
   "./project-savings.js?v=10-163",
-  "./wallet-accounts.js?v=10-176",
+  "./wallet-accounts.js?v=10-188",
   "./aa.js",
   "./manifest.webmanifest",
   "./apple-touch-icon.png",
