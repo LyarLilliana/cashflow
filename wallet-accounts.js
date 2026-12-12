@@ -26,7 +26,8 @@ function effect(t,id){
   if(t.type==="credit_loan")return round(t.amount);
   if(t.type==="aa_receive")return round(t.amount);
   if(t.type==="credit_repayment")return -round(round(t.amount)+round(t.fee));
-  if(t.type==="expense"||t.type==="living_batch")return -round(t.amount);
+  if(t.type==="living_batch")return -Math.max(0,round(t.amount)-round(t.batchShortPaid));
+  if(t.type==="expense")return -round(t.amount);
   // Only the additional manual amount is a real payment: batch purchases
   // and ordinary daily purchases already have their own payment records.
   if(t.type==="living_settlement"&&!t.autoSettled)return -round(t.manualActualSpent===undefined?t.actualSpent:t.manualActualSpent);
