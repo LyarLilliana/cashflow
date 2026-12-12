@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-187";
+  const build="10-188";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -3405,9 +3405,12 @@ details[open]>summary .savingsFoldChevron::before,
       </div>
     </div>
 
+    <div id="livingBatchPaymentFields" style="margin-top:10px"></div>
     <div class="livingBatchHint">
       <div>覆盖日期：<strong id="livingBatchRange">—</strong></div>
       <div>日均分摊：<strong id="livingBatchDaily">¥0</strong></div>
+      <div>储蓄实际扣款：<strong id="livingBatchShortPreview">¥0</strong></div>
+      <div>日均占用基础生活预算：<strong id="livingBatchBudgetPreview">¥0</strong></div>
       <div>立即扣除零花钱：<strong id="livingBatchPocket">¥0</strong></div>
       <div style="margin-top:4px">开始日期同时作为这笔消费的付款日期。修改开始日期、结束日期或覆盖天数时，另外两项会自动联动。</div>
     </div>
@@ -3730,7 +3733,7 @@ details[open]>summary .savingsFoldChevron::before,
 </div></div>
 <div class="toast" id="toast"></div>
 
-<script src="./wallet-accounts.js?v=10-176"></script>
+<script src="./wallet-accounts.js?v=10-188"></script>
 <script>
 const KEY="safespend_cashflow_v73";
 const OLD_KEYS=["safespend_cashflow_v72","safespend_cashflow_v71","safespend_cashflow_v70","safespend_cashflow_v69","safespend_cashflow_v68","safespend_cashflow_v67","safespend_cashflow_v66","safespend_cashflow_v65","safespend_cashflow_v64","safespend_cashflow_v63","safespend_cashflow_v62","safespend_cashflow_v61","safespend_cashflow_v60","safespend_cashflow_v59","safespend_cashflow_v58","safespend_cashflow_v57","safespend_cashflow_v56","safespend_cashflow_v55","safespend_cashflow_v54","safespend_cashflow_v53","safespend_cashflow_v52","safespend_cashflow_v51","safespend_cashflow_v50","safespend_cashflow_v49","safespend_cashflow_v48","safespend_cashflow_v47","safespend_cashflow_v46","safespend_cashflow_v45","safespend_cashflow_v44","safespend_cashflow_v43","safespend_cashflow_v42","safespend_cashflow_v41","safespend_cashflow_v40","safespend_cashflow_v39","safespend_cashflow_v38","safespend_cashflow_v37","safespend_cashflow_v36","safespend_cashflow_v35","safespend_cashflow_v34","safespend_cashflow_v33","safespend_cashflow_v32","safespend_cashflow_v31","safespend_cashflow_v30","safespend_cashflow_v29","safespend_cashflow_v28","safespend_cashflow_v27","safespend_cashflow_v26","safespend_cashflow_v25","safespend_cashflow_v24","safespend_cashflow_v23","safespend_cashflow_v22","safespend_cashflow_v21","safespend_cashflow_v20","safespend_cashflow_v19","safespend_cashflow_v18","safespend_cashflow_v17","safespend_cashflow_v16","safespend_cashflow_v15","safespend_cashflow_v14","safespend_cashflow_v13","safespend_cashflow_v12","safespend_cashflow_v11","safespend_cashflow_v10","safespend_cashflow_v9","safespend_cashflow_v8","safespend_cashflow_v7","safespend_cashflow_v6","safespend_cashflow_v5","safespend_cashflow_v4","safespend_cashflow_v3","laiya_cashflow_pwa_v2"];
@@ -5691,12 +5694,16 @@ function livingBatchAllocationRows(t){
   if(!start)return [];
 
   const cents=Math.max(0,Math.round(N(t.amount)*100));
+  const shortCents=Math.min(cents,Math.max(0,Math.round(N(t.batchShortPaid)*100)));
+  const budgetCents=cents-shortCents;
+  const budgetBase=Math.floor(budgetCents/days),budgetRemainder=budgetCents-budgetBase*days;
   const base=Math.floor(cents/days);
   const remainder=cents-base*days;
 
   return Array.from({length:days},(_,i)=>({
     date:addDays(start,i),
-    amount:(base+(i<remainder?1:0))/100
+    amount:(base+(i<remainder?1:0))/100,
+    budgetAmount:(budgetBase+(i<budgetRemainder?1:0))/100
   }));
 }
 // Allocate each day's allowance in cents, in payment order, including overlap.
@@ -5709,7 +5716,7 @@ function livingBatchOverrunMap(asOf=td(),replacement=null){
   ).forEach(t=>{
     let excess=0;
     livingBatchAllocationRows(t).forEach(row=>{
-      const date=row.date,cents=Math.round(N(row.amount)*100);
+      const date=row.date,cents=Math.round(N(row.budgetAmount)*100);
       const allowance=Math.max(0,Math.round(livingRateForDate(date)*100));
       const before=N(used[date]);
       const incremental=Math.max(0,before+cents-allowance)-Math.max(0,before-allowance);
@@ -5755,10 +5762,16 @@ function livingBatchShareForDate(date){
     return N(row?.amount);
   });
 }
+function livingBatchBudgetShareForDate(date){
+  return sm(livingBatchRows(),t=>N(livingBatchAllocationRows(t).find(x=>x.date===date)?.budgetAmount));
+}
+function livingBatchShortShareForDate(date){
+  return Math.max(0,livingBatchShareForDate(date)-livingBatchBudgetShareForDate(date));
+}
 function livingBatchSourcesForDate(date){
   return livingBatchRows().map(t=>{
     const row=livingBatchAllocationRows(t).find(x=>x.date===date);
-    return row?{t,amount:N(row.amount)}:null;
+    return row?{t,amount:N(row.amount),shortPaid:N(row.amount)-N(row.budgetAmount)}:null;
   }).filter(Boolean);
 }
 function livingSettlementManualActual(t){
@@ -5769,14 +5782,14 @@ function livingLinkedPayment(t){
   return t?.livingShortSpendId?S.tx.find(x=>x.id===t.livingShortSpendId&&x.type==="short_spend"):null;
 }
 function livingPaymentOwner(id){
-  return S.tx.find(t=>t.type==="living_settlement"&&t.livingShortSpendId===id);
+  return S.tx.find(t=>(t.type==="living_settlement"||t.type==="living_batch")&&t.livingShortSpendId===id);
 }
 function livingSettlementShortPaid(t){
   const p=livingLinkedPayment(t);
   return p?Math.min(livingSettlementManualActual(t),Math.max(0,N(p.amount))):0;
 }
 function livingSettlementBudgetActual(t){
-  return livingSettlementEffectiveActual(t)-livingSettlementShortPaid(t);
+  return livingSettlementEffectiveActual(t)-livingSettlementShortPaid(t)-livingBatchShortShareForDate(t.coveredDate||t.date);
 }
 function livingSettlementEffectiveActual(t){
   if(!t)return 0;
@@ -5811,7 +5824,7 @@ function dateIsRecoveredLivingDay(date,info){
 }
 function livingSettlementPreviewForDate(date,allowance,manual,shortPaid=0){
   const batch=livingBatchShareForDate(date);
-  const gross=N(allowance)-batch-N(manual)+N(shortPaid);
+  const gross=N(allowance)-livingBatchBudgetShareForDate(date)-N(manual)+N(shortPaid);
   const reserveUsage=lightPlanReserveUsageMap().byExpense;
   const dayInfo=dailyLivingBudgetInfo(date);
   const eligible=sm(S.tx.filter(t=>
@@ -5836,7 +5849,7 @@ function livingSettlementTotalUsed(t){
 }
 function livingSettlementRemaining(t){
   if(!t)return 0;
-  return N(t.allowance)-livingSettlementTotalUsed(t)+livingSettlementShortPaid(t)+N(livingBatchOverrunMap().byDate[t.coveredDate||t.date]);
+  return N(t.allowance)-livingSettlementTotalUsed(t)+livingSettlementShortPaid(t)+livingBatchShortShareForDate(t.coveredDate||t.date)+N(livingBatchOverrunMap().byDate[t.coveredDate||t.date]);
 }
 function syncLivingSettlementTotals(){
   let changed=false;
@@ -5935,7 +5948,7 @@ function autoSettlePastLivingDays(){
 function livingDisplayDifference(date=td()){
   const info=dailyLivingBudgetInfo(date);
   const settlement=livingSettlementForDate(date);
-  const actual=settlement?livingSettlementEffectiveActual(settlement):livingBatchShareForDate(date);
+  const actual=settlement?livingSettlementEffectiveActual(settlement)-livingBatchShortShareForDate(date):livingBatchBudgetShareForDate(date);
   return Math.round((N(settlement?.allowance??info.allowance)-actual-N(dailyExpenseLivingCoverMap(date).byDate[date]))*100)/100;
 }
 function livingDifferenceText(value){
@@ -6029,7 +6042,7 @@ function dailyExpenseLivingCoverMap(onlyDate=""){
       }else{
         const explicitLiving=settlement
           ?livingSettlementBudgetActual(settlement)
-          :livingBatchShareForDate(date);
+          :livingBatchBudgetShareForDate(date);
         remaining=Math.max(0,N(info.allowance)-N(explicitLiving));
       }
     }
@@ -6057,7 +6070,7 @@ function dailyLivingAvailableForNewExpense(date=td()){
   const settlement=livingSettlementForDate(date);
   const explicitLiving=settlement
     ?livingSettlementBudgetActual(settlement)
-    :livingBatchShareForDate(date);
+    :livingBatchBudgetShareForDate(date);
   const gross=Math.max(0,N(info.allowance)-N(explicitLiving));
   const used=N(dailyExpenseLivingCoverMap().byDate[date]);
   return Math.max(0,gross-used);
@@ -6274,7 +6287,7 @@ function dailyLivingBudgetInfo(date=td()){
 function fallbackLivingUsedForDate(date){
   const info=fallbackLivingDayInfo(date);
   if(!info.covered)return 0;
-  const batch=livingBatchShareForDate(date);
+  const batch=livingBatchBudgetShareForDate(date);
   const daily=Math.max(0,N(dailyExpenseLivingCoverMap().byDate[date]));
   const prepaid=pendingPrepaidLivingForDate(date);
   return Math.max(0,Math.min(N(info.allowance),Math.max(0,batch)+daily)-prepaid);
@@ -8144,7 +8157,7 @@ function txHtml(t,del=false,edit=false,effects=null){
     const coverage=livingBatchCoverage(t);
     const avg=N(t.amount)/Math.max(1,N(coverage.days));
     const pocket=N(livingBatchOverrunMap().byTx[t.id]);
-    return `<div class="item"><div class="txRow"><div class="txLeft"><div class="name">多日基础生活${t.note?" · "+esc(t.note):""}</div><div class="meta">${coverage.start} 开始/付款 · ${coverage.end} 结束 · ${coverage.days} 天 · 日均约 ${M(avg)}${pocket>0?" · 付款时扣零花钱 "+M(pocket):""}${Wallets.inlineTag(t)}</div></div><div class="txRight"><div class="txAmount neg">-${M(t.amount)}</div>${txButtons(t,del,edit)}</div></div></div>`;
+    return `<div class="item"><div class="txRow"><div class="txLeft"><div class="name">多日基础生活${t.note?" · "+esc(t.note):""}</div><div class="meta">${coverage.start} 开始/付款 · ${coverage.end} 结束 · ${coverage.days} 天 · 日均约 ${M(avg)}${pocket>0?" · 付款时扣零花钱 "+M(pocket):""}${livingLinkedPayment(t)?` · ${esc(shortSavingsAccountLabel(livingLinkedPayment(t).shortAccountId))} 支付 ${M(t.batchShortPaid)}`:""}${Wallets.inlineTag(t)}</div></div><div class="txRight"><div class="txAmount neg">-${M(t.amount)}</div>${txButtons(t,del,edit)}</div></div></div>`;
   }
   if(t.type==="living_rate_change"){
     const title=t.action==="delete"
@@ -12867,8 +12880,8 @@ function openLivingSettlementRead(){
 
     paintLivingDifference("livingAllowanceLabel","livingAllowance",livingDisplayDifference(td()),"今日基础生活");
     livingSumAllowance.textContent=M(allowance);
-    livingSumBatch.textContent=batch>0?"-"+M(batch):M(0);
-    paintLivingDifference("livingSumRemainingLabel","livingSumRemaining",allowance-batch,"扣除后");
+    livingSumBatch.textContent=batch>0?"-"+M(livingBatchBudgetShareForDate(td()))+(livingBatchShortShareForDate(td())>0?" · 储蓄 "+M(livingBatchShortShareForDate(td())):""):M(0);
+    paintLivingDifference("livingSumRemainingLabel","livingSumRemaining",allowance-livingBatchBudgetShareForDate(td()),"扣除后");
     livingSumManual.textContent=M(0);
      livingSumDaily.textContent=dailyDraw>0?"-"+M(dailyDraw):M(0);
     livingReleaseLabel.textContent="临时资金来源";
@@ -12886,7 +12899,7 @@ function openLivingSettlementRead(){
   saveLivingSettlement.disabled=false;
   saveLivingSettlement.textContent="确认结算";
 
-  const remaining=allowance-batch;
+  const remaining=allowance-livingBatchBudgetShareForDate(td());
   const manual=existing?livingSettlementManualActual(existing):0;
 
   livingActualSpent.value=manual;
@@ -12898,10 +12911,10 @@ function openLivingSettlementRead(){
   }
   paintLivingDifference("livingAllowanceLabel","livingAllowance",livingDisplayDifference(td()),"今日基础生活");
   livingSumAllowance.textContent=M(allowance);
-  livingSumBatch.textContent=batch>0?"-"+M(batch):M(0);
+  livingSumBatch.textContent=batch>0?"-"+M(livingBatchBudgetShareForDate(td()))+(livingBatchShortShareForDate(td())>0?" · 储蓄 "+M(livingBatchShortShareForDate(td())):""):M(0);
   paintLivingDifference("livingSumRemainingLabel","livingSumRemaining",remaining,"扣除后");
   const sourceText=sources.length
-    ?sources.map(x=>`${x.t.note||"多日支出"} ${M(x.amount)}`).join(" · ")
+    ?sources.map(x=>`${x.t.note||"多日支出"} ${M(x.amount)}${x.shortPaid>0?"（储蓄 "+M(x.shortPaid)+"）":""}`).join(" · ")
     :"";
   livingSettleMeta.textContent=existing
     ?`${td()} · 已结算，可重新修改 · 原始预留 ${M(allowance)}${sourceText?" · 已扣 "+sourceText:""}`
@@ -12916,7 +12929,7 @@ function recalcLivingSettlementRead(){
   const existing=livingSettlementForDate(td());
   const allowance=N(existing?.allowance||info.allowance);
   const batch=livingBatchShareForDate(td());
-  const remaining=allowance-batch;
+  const remaining=allowance-livingBatchBudgetShareForDate(td());
   const manual=Math.max(0,N(livingActualSpent.value));
   // A batch purchase was paid on its own recorded payment date.
   // Only an additional manual purchase requires a payment-channel debit.
@@ -12928,11 +12941,11 @@ function recalcLivingSettlementRead(){
 
   paintLivingDifference("livingAllowanceLabel","livingAllowance",livingDisplayDifference(td()),"今日基础生活");
   livingSumAllowance.textContent=M(allowance);
-  livingSumBatch.textContent=batch>0?"-"+M(batch):M(0);
+  livingSumBatch.textContent=batch>0?"-"+M(livingBatchBudgetShareForDate(td()))+(livingBatchShortShareForDate(td())>0?" · 储蓄 "+M(livingBatchShortShareForDate(td())):""):M(0);
   paintLivingDifference("livingSumRemainingLabel","livingSumRemaining",remaining,"扣除后");
   livingSumManual.textContent=manual>0?"-"+M(manual):M(0);
   livingSumDaily.textContent=dailyDraw>0?"-"+M(dailyDraw):M(0);
-  paintLivingDifference("livingAllowanceLabel","livingAllowance",allowance-batch-manual-dailyDraw,"今日基础生活");
+  paintLivingDifference("livingAllowanceLabel","livingAllowance",allowance-livingBatchBudgetShareForDate(td())-manual-dailyDraw,"今日基础生活");
 
   if(release>=0){
     livingReleaseLabel.textContent=shortPaid?"储蓄支付 · 原预留释放至零花钱":"结算后转入零花钱";
@@ -13094,6 +13107,39 @@ function openPastLivingEdit(id){
 }
 
 /* Multi-day living expense */
+function batchPaymentDraft(amount){
+  const mode=document.getElementById("livingBatchPayMode")?.value||"wallet";
+  const accountId=document.getElementById("livingBatchShortAccount")?.value||"";
+  const requested=mode==="short"?amount:mode==="mixed"?N(document.getElementById("livingBatchShortAmount")?.value):0;
+  return {mode,accountId,requested,paid:Math.round(Math.max(0,Math.min(amount,requested))*100)/100};
+}
+function setupLivingBatchPayment(t){
+  const root=document.getElementById("livingBatchPaymentFields");
+  const old=livingLinkedPayment(t);
+  const accounts=activeShortAccounts().slice();
+  if(old&&!accounts.some(a=>a.id===old.shortAccountId))accounts.push({id:old.shortAccountId,name:shortSavingsAccountLabel(old.shortAccountId)});
+  root.innerHTML='<label>实际支付来源</label><select id="livingBatchPayMode"><option value="wallet">常规支付账户</option><option value="short">储蓄全额支付</option><option value="mixed">混合支付</option></select>'+
+    '<div id="livingBatchShortFields" style="margin-top:8px"><label>储蓄账户</label><select id="livingBatchShortAccount">'+accounts.map(a=>'<option value="'+esc(a.id)+'">'+esc(a.name)+' · '+M(shortAccountBalance(a.id))+'</option>').join("")+'</select>'+
+    '<div id="livingBatchShortAmountRow" style="margin-top:8px"><label>储蓄承担金额</label><input id="livingBatchShortAmount" type="number" inputmode="decimal" min="0" step="0.01"></div><div class="note" id="livingBatchShortHint"></div></div>';
+  const mode=document.getElementById("livingBatchPayMode");
+  mode.value=old?(N(t.batchShortPaid)>=N(t.amount)-.005?"short":"mixed"):"wallet";
+  if(old)document.getElementById("livingBatchShortAccount").value=old.shortAccountId;
+  document.getElementById("livingBatchShortAmount").value=N(t?.batchShortPaid)||"";
+  root.onchange=refreshLivingBatchPreview;
+  root.oninput=refreshLivingBatchPreview;
+}
+function updateLivingBatchPaymentUI(amount){
+  const p=batchPaymentDraft(amount);
+  const fields=document.getElementById("livingBatchShortFields");
+  if(fields)fields.style.display=p.mode==="wallet"?"none":"";
+  const mixed=document.getElementById("livingBatchShortAmountRow");
+  if(mixed)mixed.style.display=p.mode==="mixed"?"":"none";
+  const wallet=document.getElementById("wallet_batch")?.closest(".walletField");
+  if(wallet)wallet.style.display=p.mode==="short"?"none":"";
+  const hint=document.getElementById("livingBatchShortHint");
+  if(hint)hint.textContent="储蓄付款日一次扣除 "+M(p.paid)+"；常规渠道支付 "+M(amount-p.paid)+"。请勿另行重复记录同一笔储蓄付款。";
+  return p;
+}
 let livingBatchLinking=false;
 function clampLivingBatchDays(v){
   return Math.max(1,Math.min(365,Math.round(N(v)||1)));
@@ -13113,7 +13159,10 @@ function refreshLivingBatchPreview(){return readView(()=>refreshLivingBatchPrevi
 function refreshLivingBatchPreviewRead(){
   const amount=Math.max(0,N(livingBatchAmount.value));
   const start=livingBatchStart.value||td();
+  const p=updateLivingBatchPaymentUI(amount);
+  document.getElementById("livingBatchShortPreview").textContent=M(p.paid);
   const days=draftLivingBatchDays(livingBatchDays.value);
+  document.getElementById("livingBatchBudgetPreview").textContent=days===null?"—":M((amount-p.paid)/days);
   if(days===null){
     livingBatchRange.textContent=`${start} 至 ${livingBatchEnd.value||"—"} · — 天`;
     livingBatchDaily.textContent="—";
@@ -13126,7 +13175,7 @@ function refreshLivingBatchPreviewRead(){
   const id=livingBatchEditId.value||"lb"+Date.now();
   const existing=S.tx.find(t=>t.id===id);
   const draft={id,type:"living_batch",date:start,startDate:start,
-    endDate:addDays(start,days-1),days,amount,pocketImmediate:existing?existing.pocketImmediate===true:true};
+    endDate:addDays(start,days-1),days,amount,batchShortPaid:p.paid,pocketImmediate:existing?existing.pocketImmediate===true:true};
   const excess=N(livingBatchOverrunMap(td(),draft).byTx[id]);
   document.getElementById("livingBatchPocket").textContent=M(excess);
 }
@@ -13198,6 +13247,7 @@ function openLivingBatchRead(id=""){
   livingBatchEnd.min=livingBatchStart.value;
   livingBatchNote.value=t?.note||"买菜";
   wallet_batch.value=Wallets.account(t?.walletAccountId)?t.walletAccountId:(Wallets.account(S.settings.walletSpendDefault)?S.settings.walletSpendDefault:"");
+  setupLivingBatchPayment(t);
   refreshLivingBatchPreview();
   syncDateDisplays();
   livingBatchSheet.classList.add("show");
@@ -13223,29 +13273,27 @@ saveLivingBatch.onclick=()=>{
   if(startDate>td())return msg("开始日期同时作为付款日期，需要选择今天或更早日期");
 
   const existing=editId?S.tx.find(x=>x.id===editId&&x.type==="living_batch"):null;
-  if(existing){
-    existing.amount=amount;
-    existing.days=days;
-    existing.date=startDate;
-    existing.startDate=startDate;
-    existing.endDate=endDate;
-    existing.note=note;
-    existing.walletAccountId=Wallets.selected("batch");
-    existing.editedAt=Date.now();
-  }else{
-    S.tx.push({
-      id:"lb"+Date.now(),
-      date:startDate,
-      type:"living_batch",
-      pocketImmediate:true,
-      amount,
-      days,
-      startDate,
-      endDate,
-      note,
-      walletAccountId:Wallets.selected("batch")
-    });
-  }
+  const payment=batchPaymentDraft(amount);
+  if(payment.mode!=="wallet"&&(!payment.accountId||payment.requested<=0||payment.requested>amount+.005))return msg("请选择储蓄账户，并输入有效的储蓄付款金额");
+  const old=livingLinkedPayment(existing);
+  if(payment.paid>0&&!activeShortAccounts().some(a=>a.id===payment.accountId)&&old?.shortAccountId!==payment.accountId)return msg("请选择有效的储蓄账户");
+  const id=existing?.id||"lb"+Date.now();
+  const next={...existing,id,date:startDate,type:"living_batch",pocketImmediate:existing?existing.pocketImmediate===true:true,
+    amount,days,startDate,endDate,note,batchShortPaid:payment.paid,walletAccountId:payment.paid>=amount-.005?"":Wallets.selected("batch")};
+  if(existing)next.editedAt=Date.now();
+  const snapshot=S.tx;
+  let rows=snapshot.map(x=>x.id===id?next:x);
+  if(!existing)rows.push(next);
+  if(old)rows=rows.filter(x=>x.id!==old.id);
+  if(payment.paid>0){
+    const debit={...old,id:old?.id||"shbatch"+Date.now(),type:"short_spend",date:startDate,shortAccountId:payment.accountId,amount:payment.paid,note:"多日基础生活 · "+note,livingGenerated:true};
+    next.livingShortSpendId=debit.id;
+    rows.push(debit);
+  }else delete next.livingShortSpendId;
+  S.tx=rows;
+  invalidateCalculationScope();
+  const affected=[...new Set([old?.shortAccountId,payment.paid>0?payment.accountId:""].filter(Boolean))];
+  if(affected.some(id=>!shortLedgerValid(id))){S.tx=snapshot;invalidateCalculationScope();return msg("所选储蓄账户余额不足，请核对付款金额与日期");}
 
   syncLivingSettlementTotals();
   save();
@@ -14154,6 +14202,7 @@ function openTxEdit(id){return readView(()=>openTxEditRead(id));}
 function openTxEditRead(id){
   const t=S.tx.find(x=>x.id===id);
   if(t?.type==="short_spend"&&livingPaymentOwner(id))return openTxEditRead(livingPaymentOwner(id).id);
+  if(t?.type==="living_batch")return openLivingBatchRead(id);
   if(t?.type==="ordinary_balance_adjustment")return openOrdinaryBalanceEditor(id);
   if(t?.aaId&&window.AA)return AA.openLinkedTransaction(t);
   if(!t||!transactionEditable(t))return msg("这条流水没有可还原的输入表单");
@@ -15376,8 +15425,10 @@ function removeTx(id){
   }
 
   const previousTx=S.tx;
-  S.tx=S.tx.filter(x=>x.id!==id&&!(target.type==="income"&&x.isIncomeHolding&&x.sourceIncomeId===id));
-  if(target.shortAccountId&&!shortLedgerValid(target.shortAccountId)){
+  const batchDebit=target.type==="living_batch"?livingLinkedPayment(target):null;
+  S.tx=S.tx.filter(x=>x.id!==id&&x.id!==batchDebit?.id&&!(target.type==="income"&&x.isIncomeHolding&&x.sourceIncomeId===id));
+  invalidateCalculationScope();
+  if((target.shortAccountId&&!shortLedgerValid(target.shortAccountId))||(batchDebit&&!shortLedgerValid(batchDebit.shortAccountId))){
     S.tx=previousTx;
     return msg("这笔储蓄已被后续取用或转存，请先调整后续记录");
   }
@@ -15393,7 +15444,7 @@ function removeTx(id){
   }else if(target.type==="living_settlement"){
     msg(target.livingShortSpendId?"基础生活结算已撤销，实际储蓄付款流水仍保留":"基础生活结算已撤销，今日预留已恢复");
   }else if(target.type==="living_batch"){
-    msg("多日基础生活支出已删除，每日分摊已同步更新");
+    msg("多日基础生活支出已删除，付款账户余额与每日分摊已同步更新");
   }else if(target.type==="bill_skip"){
     msg("“无需支付”已撤销，该账单周期已恢复");
   }else if(target.type==="pocket_to_saving"){
