@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-192";
+  const build="10-193";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -12858,9 +12858,21 @@ function showLivingPanel(mode="today"){
 // A manual living purchase can be funded directly by a locked savings
 // account. The short_spend is the sole physical debit; the settlement
 // classifies that payment and releases the unused ordinary living reserve.
+// Reuse the existing wallet selector so the displayed choice and the saved
+// walletAccountId always come from the same control.
+function attachLivingWalletField(root,walletField,before){
+  if(!walletField)return;
+  walletField.style.marginTop="8px";
+  walletField.style.gridColumn="1/-1";
+  const label=walletField.querySelector("label");
+  if(label)label.textContent="常规付款账户";
+  root.insertBefore(walletField,before||null);
+}
 function livingPayFieldSetup(prefix,t,date,amountId,walletId,onChange){
   const root=document.getElementById(prefix+"PayFields");
   if(!root)return;
+  const walletField=document.getElementById(walletId)?.closest(".walletField");
+  if(walletField&&root.contains(walletField))walletField.remove();
   const old=livingLinkedPayment(t);
   const accounts=activeShortAccounts().slice();
   if(old&&!accounts.some(a=>a.id===old.shortAccountId))
@@ -12870,6 +12882,7 @@ function livingPayFieldSetup(prefix,t,date,amountId,walletId,onChange){
     '</select><div id="'+prefix+'PayLinkRow" style="margin-top:8px"><label>零钱通等储蓄付款流水</label><select id="'+prefix+'PayLink"></select><div class="note" id="'+prefix+'PayHint"></div></div>';
   const source=document.getElementById(prefix+"PaySource"),link=document.getElementById(prefix+"PayLink");
   source.value=old?.shortAccountId||"";
+  attachLivingWalletField(root,walletField,document.getElementById(prefix+"PayLinkRow"));
   const refresh=()=>{
     const amount=Math.max(0,N(document.getElementById(amountId)?.value));
     const prev=link.value||old?.id||"";
@@ -12881,7 +12894,7 @@ function livingPayFieldSetup(prefix,t,date,amountId,walletId,onChange){
     link.value=choices.some(x=>x.id===prev)?prev:(choices.length===1?choices[0].id:"__new__");
     document.getElementById(prefix+"PayLinkRow").style.display=source.value&&amount>0.005?"":"none";
     const w=document.getElementById(walletId)?.closest(".walletField");
-    if(w)w.style.display=!source.value&&amount>0.005?"":"none";
+    if(w)w.style.display=!source.value?"":"none";
     document.getElementById(prefix+"PayHint").textContent=link.value==="__new__"
       ?'确认后从所选储蓄账户扣除整笔金额，释放未使用的基础生活预留。'
       :'关联已有支出，本次结算只更新预算和分类，账户余额保持原状。';
@@ -12895,6 +12908,9 @@ function livingPayFieldSetup(prefix,t,date,amountId,walletId,onChange){
 function livingPaySource(prefix){return document.getElementById(prefix+"PaySource")?.value||"";}
 function applyLivingPayment(t,prefix,manual,date){
   const source=manual>0.005?livingPaySource(prefix):"";
+  const walletId=prefix==="editLiving"?"wallet_edit":"wallet_living";
+  if(manual>0.005&&!source&&!Wallets.account(document.getElementById(walletId)?.value))
+    return "请选择具体的常规付款账户";
   const selected=document.getElementById(prefix+"PayLink")?.value||"__new__";
   const old=livingLinkedPayment(t);
   const snapshot=S.tx;
@@ -12981,7 +12997,7 @@ function openLivingSettlementRead(){
   livingActualSpent.value=manual;
   const paymentSelect=document.getElementById("wallet_living");
   if(paymentSelect){
-    paymentSelect.value=Wallets.account(existing?.walletAccountId)?existing.walletAccountId:(Wallets.account(S.settings.walletSpendDefault)?S.settings.walletSpendDefault:"");
+    paymentSelect.value=existing?(Wallets.account(existing.walletAccountId)?existing.walletAccountId:""):(Wallets.account(S.settings.walletSpendDefault)?S.settings.walletSpendDefault:"");
     const paymentRow=paymentSelect.closest(".walletField");
     if(paymentRow)paymentRow.style.display=manual>0.005?"":"none";
   }
@@ -13012,7 +13028,7 @@ function recalcLivingSettlementRead(){
   const paymentSelect=document.getElementById("wallet_living");
   const paymentRow=paymentSelect?.closest(".walletField");
   const shortPaid=livingPaySource("living")?manual:0;
-  if(paymentRow)paymentRow.style.display=manual>0.005&&!shortPaid?"":"none";
+  if(paymentRow)paymentRow.style.display=livingPaySource("living")?"none":"";
   const {dailyDraw,net:release}=livingSettlementPreviewForDate(td(),allowance,manual,shortPaid);
 
   paintLivingDifference("livingAllowanceLabel","livingAllowance",livingDisplayDifference(td()),"今日基础生活");
@@ -13046,6 +13062,7 @@ saveLivingSettlement.onclick=()=>{
   const allowance=N(existing?.allowance||info.allowance);
   const release=livingSettlementPreviewForDate(td(),allowance,manual,livingPaySource("living")?manual:0).net;
   // The distributed batches already debited their payment channels on purchase.
+  if(manual>0.005&&!livingPaySource("living")&&!Wallets.account(document.getElementById("wallet_living")?.value))return msg("请选择具体的常规付款账户");
   const paymentWallet=manual>0.005&&!livingPaySource("living")?Wallets.selected("living"):"";
   const settlement=existing||{id:"ls"+Date.now()};
   const error=applyLivingPayment(settlement,"living",manual,td());
@@ -13191,12 +13208,15 @@ function batchPaymentDraft(amount){
 }
 function setupLivingBatchPayment(t){
   const root=document.getElementById("livingBatchPaymentFields");
+  const walletField=document.getElementById("wallet_batch")?.closest(".walletField");
+  if(walletField&&root.contains(walletField))walletField.remove();
   const old=livingLinkedPayment(t);
   const accounts=activeShortAccounts().slice();
   if(old&&!accounts.some(a=>a.id===old.shortAccountId))accounts.push({id:old.shortAccountId,name:shortSavingsAccountLabel(old.shortAccountId)});
   root.innerHTML='<label>实际支付来源</label><select id="livingBatchPayMode"><option value="wallet">常规支付账户</option><option value="short">储蓄全额支付</option><option value="mixed">混合支付</option></select>'+
     '<div id="livingBatchShortFields" style="margin-top:8px"><label>储蓄账户</label><select id="livingBatchShortAccount">'+accounts.map(a=>'<option value="'+esc(a.id)+'">'+esc(a.name)+' · '+M(shortAccountBalance(a.id))+'</option>').join("")+'</select>'+
     '<div id="livingBatchShortAmountRow" style="margin-top:8px"><label>储蓄承担金额</label><input id="livingBatchShortAmount" type="number" inputmode="decimal" min="0" step="0.01"></div><div class="note" id="livingBatchShortHint"></div></div>';
+  attachLivingWalletField(root,walletField,document.getElementById("livingBatchShortFields"));
   const mode=document.getElementById("livingBatchPayMode");
   mode.value=old?(N(t.batchShortPaid)>=N(t.amount)-.005?"short":"mixed"):"wallet";
   if(old)document.getElementById("livingBatchShortAccount").value=old.shortAccountId;
@@ -13212,6 +13232,8 @@ function updateLivingBatchPaymentUI(amount){
   if(mixed)mixed.style.display=p.mode==="mixed"?"":"none";
   const wallet=document.getElementById("wallet_batch")?.closest(".walletField");
   if(wallet)wallet.style.display=p.mode==="short"?"none":"";
+  const walletLabel=wallet?.querySelector("label");
+  if(walletLabel)walletLabel.textContent=p.mode==="mixed"?"常规付款账户 · "+M(Math.max(0,amount-p.paid)):"常规付款账户";
   const hint=document.getElementById("livingBatchShortHint");
   if(hint)hint.textContent="储蓄付款日一次扣除 "+M(p.paid)+"；常规渠道支付 "+M(amount-p.paid)+"。请勿另行重复记录同一笔储蓄付款。";
   return p;
@@ -13323,7 +13345,7 @@ function openLivingBatchRead(id=""){
   livingBatchEnd.value=coverage.end||addDays(livingBatchStart.value,clampLivingBatchDays(livingBatchDays.value)-1);
   livingBatchEnd.min=livingBatchStart.value;
   livingBatchNote.value=t?.note||"买菜";
-  wallet_batch.value=Wallets.account(t?.walletAccountId)?t.walletAccountId:(Wallets.account(S.settings.walletSpendDefault)?S.settings.walletSpendDefault:"");
+  wallet_batch.value=t?(Wallets.account(t.walletAccountId)?t.walletAccountId:""):(Wallets.account(S.settings.walletSpendDefault)?S.settings.walletSpendDefault:"");
   setupLivingBatchPayment(t);
   refreshLivingBatchPreview();
   syncDateDisplays();
@@ -13352,6 +13374,7 @@ saveLivingBatch.onclick=()=>{
   const existing=editId?S.tx.find(x=>x.id===editId&&x.type==="living_batch"):null;
   const payment=batchPaymentDraft(amount);
   if(payment.mode!=="wallet"&&(!payment.accountId||payment.requested<=0||payment.requested>amount+.005))return msg("请选择储蓄账户，并输入有效的储蓄付款金额");
+  if(amount-payment.paid>0.005&&!Wallets.account(document.getElementById("wallet_batch")?.value))return msg("请选择具体的常规付款账户");
   const old=livingLinkedPayment(existing);
   if(payment.paid>0&&!activeShortAccounts().some(a=>a.id===payment.accountId)&&old?.shortAccountId!==payment.accountId)return msg("请选择有效的储蓄账户");
   const id=existing?.id||"lb"+Date.now();
@@ -15105,7 +15128,7 @@ saveTxEdit.onclick=()=>{
   }
 
   if(["income","expense","living_batch","living_settlement"].includes(t.type)){
-    if(t.type==="living_settlement"&&t.livingShortSpendId)t.walletAccountId="";
+    if(t.type==="living_settlement"&&(t.livingShortSpendId||livingSettlementManualActual(t)<=0.005))t.walletAccountId="";
     else Wallets.editSelected(t);
   }
   if(incomeOriginal&& !projectIncomeHoldingSync(t)){
