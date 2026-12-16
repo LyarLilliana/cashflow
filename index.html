@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-191";
+  const build="10-192";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -11515,7 +11515,8 @@ function applyShortWalletAllocation(t,reverse=false){
 function shortWalletFundingValid(fromDate,ids=[]){
   if(!ids.length)return true;
   const dates=walletFundingCheckDates(fromDate);
-  return freshCalculationPass(true,()=>[...new Set(ids)].filter(Boolean).every(id=>dates.every(d=>Wallets.balanceAt(id,d)>=-0.005)));
+  const unique=[...new Set(ids)].filter(Boolean);
+  return dates.every(d=>freshCalculationPass(true,()=>unique.every(id=>Wallets.balanceAt(id,d)>=-0.005)));
 }
 
 function openShortTransfer(id="",action="out"){return readView(()=>openShortTransferRead(id,action));}
@@ -13404,7 +13405,9 @@ function walletFundingCheckDates(fromDate){
   return [...dates].sort();
 }
 function walletFundingSnapshots(dates){
-  return freshCalculationPass(true,()=>dates.map(date=>{
+  // Each dated replay shares its internal calculations but is released before
+  // the next date; do not retain a full ledger result for every historical day.
+  return dates.map(date=>freshCalculationPass(true,()=>{
     const a=accounting(date);
     return {date,saving:N(a.saving),pocket:N(a.raw.safe),uncovered:N(a.uncovered)};
   }));
@@ -15883,7 +15886,8 @@ lightPlanReserveUsageMap=startupMemo(lightPlanReserveUsageMap);
 dailyLivingBudgetInfo=startupMemo(dailyLivingBudgetInfo);
 dailyExpenseLivingCoverMap=startupMemo(dailyExpenseLivingCoverMap,true);
 matchedEarmarkedExpenseIds=startupMemo(matchedEarmarkedExpenseIds,true);
-accounting=startupMemo(accounting,true);
+const memoizedAccounting=startupMemo(accounting,true);
+accounting=function(asOf=td()){return memoizedAccounting(asOf);};
 currentCycleStats=startupMemo(currentCycleStats,true);
 effectiveIncomeAllocation=startupMemo(effectiveIncomeAllocation,true);
 livingBatchOverrunMap=startupMemo(livingBatchOverrunMap);
@@ -15907,7 +15911,7 @@ save();
 // All extensions register their hooks before the first full render.
 activateMainTab("now");
 </script>
-<script src="./credit.js?v=10-191"></script>
+<script src="./credit.js?v=10-192"></script>
 <script src="./project-transfer.js?v=10-191"></script>
 <script src="./project-wallet.js?v=10-154"></script>
 <script src="./project-savings.js?v=10-191"></script>
