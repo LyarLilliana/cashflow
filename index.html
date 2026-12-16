@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-194";
+  const build="10-195";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -3966,7 +3966,8 @@ function M(v){
 }
 function sm(a,f){return a.reduce((x,y)=>x+(f?f(y):N(y)),0)}
 function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
-function msg(t){toast.textContent=t;toast.classList.add("show");setTimeout(()=>toast.classList.remove("show"),1600)}
+let toastDismissTimer=0;
+function msg(t){clearTimeout(toastDismissTimer);toast.textContent=t;toast.classList.add("show");toastDismissTimer=setTimeout(()=>toast.classList.remove("show"),1600)}
 function closeSheet(id){document.getElementById(id).classList.remove("show")}
 function freqLabel(f){return {weekly:"每周",biweekly:"每两周",monthly:"每月",none:"仅一次"}[f]||f}
 function saveRuleLabel(p){return p.saveType==="percent"?`${p.saveValue}%`:`${M(p.saveValue)}`}
@@ -15184,6 +15185,9 @@ saveTxEdit.onclick=()=>{
 /* Spend */
 function openSpend(){return readView(()=>openSpendRead());}
 function openSpendRead(){
+  spendSaveToken++;
+  saveSpend.disabled=false;
+  saveSpend.textContent="保存支出";
   resetShortForm(spendSheet);
   if(window.AA)AA.restoreSpendingForm();
   plannedExpensePayment=null;
@@ -15197,7 +15201,7 @@ function openSpendRead(){
   spendDate.value=td();
   spendDate.max=td();
   refreshSpendRefs();
-  syncDateDisplays();
+  syncDateDisplays(spendSheet);
   spendSheet.classList.add("show");
 }
 function refreshProjectOverrunUI(){return readView(()=>refreshProjectOverrunUIRead());}
@@ -15317,27 +15321,66 @@ spendRef.onchange=refreshProjectOverrunUI;
 spendDate.addEventListener("change",refreshSpendRefs);
 spendAmount.addEventListener("input",refreshProjectOverrunUI);
 projectOverrunSource.addEventListener("change",refreshProjectOverrunUI);
-saveSpend.onclick=()=>{
+// Both cash and credit saves use one submission guard. The next paint can
+// display the busy button before expensive validation starts.
+let spendSaveToken=0;
+function runSpendSave(work){
+  if(saveSpend.disabled)return;
+  const token=++spendSaveToken;
+  saveSpend.disabled=true;
+  saveSpend.textContent="正在保存…";
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{
+    try{
+      if(token!==spendSaveToken||!spendSheet.classList.contains("show"))return;
+      work();
+    }finally{
+      if(token===spendSaveToken){
+        saveSpend.disabled=false;
+        saveSpend.textContent="保存支出";
+      }
+    }
+  }));
+}
+// Commit synchronously before closing or showing success. Share the refreshed
+// ledger with detailed feedback instead of replaying it a second time.
+function finishSpendSave(message,detail){
+  save();
+  closeSheet("spendSheet");
+  msg(message);
+  const revision=ledgerRevision,token=spendSaveToken;
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{
+    const showDetail=revision===ledgerRevision&&token===spendSaveToken;
+    readView(()=>{
+      render();
+      if(showDetail&&detail)detail();
+    });
+  }));
+}
+saveSpend.onclick=()=>runSpendSave(saveSpendNow);
+function saveSpendNow(){
   const projectBorrow=spendBucket.value==="safe"&&spendPaymentMode.value==="borrow";
   const bucket=projectBorrow?"project":spendBucket.value;
   const amount=N(spendAmount.value);
   const refId=projectBorrow?spendBorrowProject.value:spendRef.value;
   const note=spendNote.value.trim();
   const spendDateValue=spendDate.value||td();
-  const b=bal();
 
-  if(amount<=0)return msg("请输入金额");
+  if(!Number.isFinite(amount)||amount<=0)return msg("请输入金额");
   if(!spendDateValue)return msg("请选择花钱日期");
   if(spendDateValue>td())return msg("花钱日期不能晚于今天");
   if(bucket==="project"&&!refId)return msg("请选择对应专项");
+  const shortId=selectedSpendShortAccount();
+  // Normal cash spending and direct short-account spending do not need a
+  // full budget replay before posting. Only savings/project validation does.
+  const ledger=(bucket==="project"||(bucket==="saving"&&!shortId))
+    ?readView(()=>accounting()):null;
+  const p=bucket==="project"?S.projects.find(x=>x.id===refId):null;
+  const available=p?Math.max(0,N(ledger.projects[p.id])):0;
   if(projectBorrow){
-    const p=S.projects.find(x=>x.id===refId);
-    const available=p?Math.max(0,projectAvail(p)):0;
     if(!p)return msg("请选择有效的挪用专项");
     if(amount>available+0.005)return msg(`「${p.name}」当前可挪用 ${M(available)}，请调整金额`);
   }
 
-  const shortId=selectedSpendShortAccount();
   if(bucket==="saving"&&shortId){
 
     if(!activeShortAccounts().some(a=>a.id===shortId))return msg("请选择有效的短期储蓄账户");
@@ -15366,25 +15409,22 @@ saveSpend.onclick=()=>{
     if(project)project.plannedExpenses=project.plannedExpenses.filter(x=>x.id!==item.id);
     else if(item){item.status="bought";item.handledAt=spendDateValue;item.expenseId=tx.id;}
     plannedExpensePayment=null;
-    save();closeSheet("spendSheet");render();
-    return msg(`已从「${shortSavingsAccountLabel(shortId)}」支付 ${M(debit)}${plan?"，计划已完成":""}`);
+    return finishSpendSave(`已从「${shortSavingsAccountLabel(shortId)}」支付 ${M(debit)}${plan?"，计划已完成":""}`);
   }
   if(bucket==="saving"){
-    if(b.saving<=0)return msg("当前储蓄余额为 0");
-    if(amount>b.saving)return msg("这笔金额超过当前储蓄余额");
+    if(ledger.saving<=0)return msg("当前储蓄余额为 0");
+    if(amount>ledger.saving)return msg("这笔金额超过当前储蓄余额");
   }
 
   let projectOverrunSourceValue="";
   let projectOverrunAmount=0;
 
   if(bucket==="project"){
-    const p=S.projects.find(x=>x.id===refId);
-    const available=p?Math.max(0,projectAvail(p)):0;
     projectOverrunAmount=Math.max(0,amount-available);
 
     if(projectOverrunAmount>0){
       projectOverrunSourceValue=projectOverrunSource.value;
-      if(projectOverrunSourceValue==="saving"&&projectOverrunAmount>b.saving){
+      if(projectOverrunSourceValue==="saving"&&projectOverrunAmount>ledger.saving){
         return msg(`储蓄不足以支付专项超出的 ${M(projectOverrunAmount)}`);
       }
     }
@@ -15420,7 +15460,7 @@ saveSpend.onclick=()=>{
     }
   }
 
-  S.tx.push({
+  const transaction={
     id,
     date:spendDateValue,
     type:"expense",
@@ -15440,17 +15480,15 @@ saveSpend.onclick=()=>{
     projectPlannedExpenseSnapshot,
     personalPlannedExpenseId:personalPlannedExpenseSnapshot?.id||"",
     personalPlannedExpenseSnapshot
-  });
+  };
+  S.tx.push(transaction);
 
-  applySavingExpenseWalletAllocation(S.tx.find(t=>t.id===id));
+  applySavingExpenseWalletAllocation(transaction);
   plannedExpensePayment=null;
-  save();
+  finishSpendSave("支出已保存",()=>{
   const ef=accounting().effects[id]||{};
-  closeSheet("spendSheet");
-  render();
-
   if(projectBorrow){
-    msg(`日常消费已记录，从「${S.projects.find(p=>p.id===refId)?.name||"专项"}」挪用 ${M(amount)}${spendBorrowDisposition.value==="temporary"?"，待补回已登记":""}`);
+    msg(`日常消费已记录，从「${S.projects.find(p=>p.id===refId)?.name||"专项"}」挪用 ${M(amount)}${transaction.projectBorrowTemporary?"，待补回已登记":""}`);
   }else if(bucket==="project"&&N(ef.overPlan)>0){
     const from=ef.projectOverrunSource==="safe"?"零花钱":"储蓄";
     msg(`专项已记录，超出 ${M(ef.overPlan)} 已从${from}支付`);
@@ -15468,7 +15506,8 @@ saveSpend.onclick=()=>{
   }else{
     msg("支出已记录，相关余额已同步更新");
   }
-};
+  });
+}
 function removeTx(id){
   const target=S.tx.find(x=>x.id===id);
   if(!target)return;
@@ -15938,7 +15977,7 @@ save();
 // All extensions register their hooks before the first full render.
 activateMainTab("now");
 </script>
-<script src="./credit.js?v=10-192"></script>
+<script src="./credit.js?v=10-195"></script>
 <script src="./project-transfer.js?v=10-191"></script>
 <script src="./project-wallet.js?v=10-154"></script>
 <script src="./project-savings.js?v=10-191"></script>
