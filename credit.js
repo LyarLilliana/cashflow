@@ -294,6 +294,9 @@ spendPaymentMode.addEventListener("change",()=>setTimeout(creditSpendUI,0));
 const oldSaveSpend=saveSpend.onclick;
 saveSpend.onclick=e=>{
  if(el("creditSpendSection").style.display==="none"||el("creditPayment").value!=="credit")return oldSaveSpend(e);
+ return runSpendSave(saveCreditSpendNow);
+};
+function saveCreditSpendNow(){
  const a=account(el("creditSpendAccount").value),amount=round(spendAmount.value);
  const date=spendDate.value||td(),due=el("creditSpendDue").value;
  if(!a||!a.active||amount<=0)return msg("请选择信用账户并填写金额");
@@ -301,8 +304,11 @@ saveSpend.onclick=e=>{
  const owed=sm(ledger(),r=>r.t.creditAccountId===a.id?r.remaining:0);
  if(a.limit>0&&owed+amount>a.limit+.005)return msg("信用额度不足");
  if(el("creditSpendMode").value==="reserve"){
-  const available=Math.max(0,dailyLivingAvailableForNewExpense(date))
-   +Math.max(0,bal().safe)+Math.max(0,bal().saving);
+  const available=readView(()=>{
+   const b=bal();
+   return Math.max(0,dailyLivingAvailableForNewExpense(date))
+    +Math.max(0,b.safe)+Math.max(0,b.saving);
+  });
   if(amount>available+.005)return msg("现有资金可预留 "+M(available)+"，可切换为未来收入还款");
  }
  const id="e"+Date.now()+Math.random().toString(36).slice(2,6);
@@ -316,8 +322,8 @@ saveSpend.onclick=e=>{
   creditFundMode:el("creditSpendMode").value,creditDueDate:due,
   personalPlannedExpenseId:snapshot?.id||"",personalPlannedExpenseSnapshot:snapshot});
  if(typeof plannedExpensePayment!=="undefined")plannedExpensePayment=null;
- save();close("spendSheet");render();msg("信用消费与待还账单已记录");
-};
+ finishSpendSave("信用消费与待还账单已记录");
+}
 function renderCredit(){
  const entries=ledger().filter(x=>x.remaining>.005).sort((a,b)=>a.due.localeCompare(b.due));
  const debt=round(sm(entries,r=>r.remaining)),reserve=round(sm(entries,r=>r.reserve));
