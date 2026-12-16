@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-188";
+  const build="10-189";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -3733,7 +3733,7 @@ details[open]>summary .savingsFoldChevron::before,
 </div></div>
 <div class="toast" id="toast"></div>
 
-<script src="./wallet-accounts.js?v=10-188"></script>
+<script src="./wallet-accounts.js?v=10-189"></script>
 <script>
 const KEY="safespend_cashflow_v73";
 const OLD_KEYS=["safespend_cashflow_v72","safespend_cashflow_v71","safespend_cashflow_v70","safespend_cashflow_v69","safespend_cashflow_v68","safespend_cashflow_v67","safespend_cashflow_v66","safespend_cashflow_v65","safespend_cashflow_v64","safespend_cashflow_v63","safespend_cashflow_v62","safespend_cashflow_v61","safespend_cashflow_v60","safespend_cashflow_v59","safespend_cashflow_v58","safespend_cashflow_v57","safespend_cashflow_v56","safespend_cashflow_v55","safespend_cashflow_v54","safespend_cashflow_v53","safespend_cashflow_v52","safespend_cashflow_v51","safespend_cashflow_v50","safespend_cashflow_v49","safespend_cashflow_v48","safespend_cashflow_v47","safespend_cashflow_v46","safespend_cashflow_v45","safespend_cashflow_v44","safespend_cashflow_v43","safespend_cashflow_v42","safespend_cashflow_v41","safespend_cashflow_v40","safespend_cashflow_v39","safespend_cashflow_v38","safespend_cashflow_v37","safespend_cashflow_v36","safespend_cashflow_v35","safespend_cashflow_v34","safespend_cashflow_v33","safespend_cashflow_v32","safespend_cashflow_v31","safespend_cashflow_v30","safespend_cashflow_v29","safespend_cashflow_v28","safespend_cashflow_v27","safespend_cashflow_v26","safespend_cashflow_v25","safespend_cashflow_v24","safespend_cashflow_v23","safespend_cashflow_v22","safespend_cashflow_v21","safespend_cashflow_v20","safespend_cashflow_v19","safespend_cashflow_v18","safespend_cashflow_v17","safespend_cashflow_v16","safespend_cashflow_v15","safespend_cashflow_v14","safespend_cashflow_v13","safespend_cashflow_v12","safespend_cashflow_v11","safespend_cashflow_v10","safespend_cashflow_v9","safespend_cashflow_v8","safespend_cashflow_v7","safespend_cashflow_v6","safespend_cashflow_v5","safespend_cashflow_v4","safespend_cashflow_v3","laiya_cashflow_pwa_v2"];
@@ -4186,6 +4186,27 @@ function cycleIncomeRows(){
     .filter(isCycleIncomeTx)
     .sort((a,b)=>a.date===b.date?txStamp(a)-txStamp(b):a.date.localeCompare(b.date));
 }
+function latestCycleIncomeBefore(rows,t){
+  if(!t)return null;
+  let lo=0,hi=rows.length;
+  const stamp=txStamp(t);
+  while(lo<hi){
+    const mid=(lo+hi)>>1,row=rows[mid];
+    if(row.date<t.date||(row.date===t.date&&txStamp(row)<stamp))lo=mid+1;
+    else hi=mid;
+  }
+  return rows[lo-1]||null;
+}
+function latestCycleIncomeOnOrBeforeDate(rows,date){
+  if(!date)return null;
+  let lo=0,hi=rows.length;
+  while(lo<hi){
+    const mid=(lo+hi)>>1;
+    if(rows[mid].date<=date)lo=mid+1;
+    else hi=mid;
+  }
+  return rows[lo-1]||null;
+}
 
 // All recurring receipts share one chronological handover sequence.
 // At each new receipt the immediately previous income cycle closes.
@@ -4199,11 +4220,12 @@ function cycleWindowForIncome(incomeTx){
   };
 }
 function openCycleIncomes(asOf=td()){
-  return cycleIncomeRows().filter(t=>{
-    if(t.date>asOf)return false;
-    const {next}=cycleWindowForIncome(t);
-    return !next||next.date>asOf;
-  });
+  const rows=cycleIncomeRows(),open=[];
+  for(let i=0;i<rows.length;i++){
+    const t=rows[i],next=rows[i+1]||null;
+    if(t.date<=asOf&&(!next||next.date>asOf))open.push(t);
+  }
+  return open;
 }
 function transactionBelongsToCycle(t,incomeTx,next){
   if(!t||t.id===incomeTx.id)return false;
@@ -4225,9 +4247,7 @@ function transactionBelongsToCycle(t,incomeTx,next){
 
   // Only the most recently opened plan owns unbound legacy transactions.
   // Explicit cycleIncomeId above remains authoritative.
-  const owner=cycleIncomeRows().filter(row=>
-    row.date<t.date||(row.date===t.date&&txStamp(row)<txStamp(t))
-  ).slice(-1)[0];
+  const owner=latestCycleIncomeBefore(cycleIncomeRows(),t);
   return !!owner&&owner.id===incomeTx.id;
 }
 
@@ -4241,16 +4261,7 @@ function cycleTransactionsForIncome(incomeTx,beforeExclusive="",beforeStamp=null
 
 function cycleIncomeIdForDate(date){
   if(!date)return "";
-  const rows=cycleIncomeRows();
-  let chosen=null;
-
-  // Expense entry only records a calendar date, not a time.
-  // Bind it to the latest recurring-income cycle that had started by that date.
-  rows.forEach(row=>{
-    if(row.date<=date)chosen=row;
-  });
-
-  return chosen?.id||"";
+  return latestCycleIncomeOnOrBeforeDate(cycleIncomeRows(),date)?.id||"";
 }
 
 // Ordinary purchases logged after the opening recurring income on the same
@@ -4259,7 +4270,7 @@ function cycleIncomeIdForDate(date){
 // Fixed bill reservations and living funding sources keep their own accounting rules.
 function rebindReceiptDateCycles(beforeRows){
   const afterRows=cycleIncomeRows();
-  const owner=(rows,t)=>rows.filter(r=>r.id!==t.id&&(r.date<t.date||(r.date===t.date&&txStamp(r)<txStamp(t)))).slice(-1)[0]?.id||"";
+  const owner=(rows,t)=>latestCycleIncomeBefore(rows,t)?.id||"";
   for(const t of S.tx){
     const ordinary=t.type==="expense"&&(t.bucket==="safe"||t.bucket==="living")&&!t.settledBillId&&!t.billHandledDirect;
     const extra=t.type==="income"&&!isCycleIncomeTx(t);
@@ -5569,51 +5580,47 @@ function refreshCurrentDailyLivingSetting(){
 }
 
 function livingReservationMap(){
-  const result={};
-  const covered=new Set();
+  const result={},covered=new Set();
   const incomes=[...S.tx].filter(t=>t.type==="income")
     .sort((a,b)=>a.date===b.date?txStamp(a)-txStamp(b):a.date.localeCompare(b.date));
-
+  const planGroups=new Map();
+  incomes.forEach(t=>{
+    if(!t.planId||!isCycleIncomeTx(t))return;
+    if(!planGroups.has(t.planId))planGroups.set(t.planId,[]);
+    planGroups.get(t.planId).push(t);
+  });
+  const nextOwnById=new Map();
+  planGroups.forEach(group=>{
+    let nextLater=null,i=group.length-1;
+    while(i>=0){
+      const date=group[i].date;
+      let j=i;
+      while(j>=0&&group[j].date===date){
+        nextOwnById.set(group[j].id,nextLater);
+        j--;
+      }
+      nextLater=group[j+1];
+      i=j;
+    }
+  });
   incomes.forEach(t=>{
     if(t.deductLiving===false){
-      result[t.id]={
-        days:[],totalDays:0,skippedDays:0,amount:0,breakdown:[],start:"",end:""
-      };
+      result[t.id]={days:[],totalDays:0,skippedDays:0,amount:0,breakdown:[],start:"",end:""};
     }else if(t.livingCoverageStart&&t.livingCoverageEnd){
       const all=dateRange(t.livingCoverageStart,t.livingCoverageEnd);
       const days=all.filter(d=>!covered.has(d));
       days.forEach(d=>covered.add(d));
-      result[t.id]={
-        days,
-        totalDays:all.length,
-        skippedDays:all.length-days.length,
-        amount:sm(days,d=>livingRateForDate(d)),
-        breakdown:livingRateBreakdownForDays(days),
-        start:t.livingCoverageStart,
-        end:t.livingCoverageEnd
-      };
+      result[t.id]={days,totalDays:all.length,skippedDays:all.length-days.length,
+        amount:sm(days,d=>livingRateForDate(d)),breakdown:livingRateBreakdownForDays(days),
+        start:t.livingCoverageStart,end:t.livingCoverageEnd};
     }else{
-      // Legacy transaction without a coverage window keeps its historical allocation.
-      result[t.id]={
-        days:[],
-        totalDays:0,
-        skippedDays:0,
-        amount:N(t.alloc?.living),
-        breakdown:[],
-        start:"",
-        end:""
-      };
+      result[t.id]={days:[],totalDays:0,skippedDays:0,amount:N(t.alloc?.living),breakdown:[],start:"",end:""};
     }
   });
-  // Recover uncovered days inside the same recurring plan's own cycle.
-  // Keep existing reservations authoritative; never charge overlapping days twice.
-  // Preserve settled historical periods from before this repair.
-  const repairFrom="2026-12-08";
-  const today=td();
+  const repairFrom="2026-12-08",today=td();
   [...incomes].reverse().forEach(t=>{
     if(t.deductLiving===false||!isCycleIncomeTx(t)||!t.planId||!t.livingCoverageStart||!t.livingCoverageEnd)return;
-    const info=result[t.id];
-    const nextOwn=incomes.find(x=>x.planId===t.planId&&isCycleIncomeTx(x)&&x.date>t.date);
+    const info=result[t.id],nextOwn=nextOwnById.get(t.id);
     const plan=S.incomePlans.find(p=>p.id===t.planId);
     const scheduled=plan?.nextDate||nextAfter(t.date,t.planFreqAtRecord||plan?.freq);
     const ownEnd=nextOwn?.date||scheduled;
@@ -5633,21 +5640,20 @@ function livingReservationMap(){
   });
   return result;
 }
-
+function livingReservationDateMap(){
+  const byDate=new Map();
+  const incomeById=new Map(S.tx.filter(t=>t.type==="income").map(t=>[t.id,t]));
+  Object.entries(livingReservationMap()).forEach(([incomeId,info])=>{
+    (info.days||[]).forEach(date=>{
+      if(!byDate.has(date))byDate.set(date,{incomeId,income:incomeById.get(incomeId)||null});
+    });
+  });
+  return byDate;
+}
 function livingDayInfo(date=td()){
-  const map=livingReservationMap();
-  for(const [incomeId,info] of Object.entries(map)){
-    if((info.days||[]).includes(date)){
-      const income=S.tx.find(t=>t.id===incomeId);
-      return {
-        covered:true,
-        incomeId,
-        allowance:livingRateForDate(date),
-        income
-      };
-    }
-  }
-  return {covered:false,incomeId:"",allowance:0,income:null};
+  const funded=livingReservationDateMap().get(date);
+  if(!funded)return {covered:false,incomeId:"",allowance:0,income:null};
+  return {covered:true,incomeId:funded.incomeId,allowance:livingRateForDate(date),income:funded.income};
 }
 // A daily settlement belongs to the receipt that funded its living reserve.
 // The calendar owner is only a fallback for old/unfunded records.
@@ -5663,7 +5669,7 @@ function livingSettlementBudgetOwner(t){
   // Funding ownership (sourceIncomeId) remains separate from pocket ownership.
   if(!S.settings.pocketSettlementFrom||date>=S.settings.pocketSettlementFrom){
     const rows=cycleIncomeRows();
-    return rows.filter(r=>r.date<date||(r.date===date&&txStamp(r)<txStamp(t))).slice(-1)[0]?.id||cycleIncomeIdForDate(date);
+    return latestCycleIncomeBefore(rows,t)?.id||cycleIncomeIdForDate(date);
   }
   const funded=livingDayInfo(date);
   return funded.covered&&funded.incomeId
@@ -5853,95 +5859,66 @@ function livingSettlementRemaining(t){
 }
 function syncLivingSettlementTotals(){
   let changed=false;
-  const knownIncomeIds=new Set(S.tx.filter(t=>t.type==="income").map(t=>t.id));
+  const incomeRows=S.tx.filter(t=>t.type==="income");
+  const knownIncomeIds=new Set(incomeRows.map(t=>t.id));
+  const incomeById=new Map(incomeRows.map(t=>[t.id,t]));
   const cycleIncomes=cycleIncomeRows();
+  const beforeById=new Map(),settlements=[];
   S.tx.forEach(t=>{
-    // Repair dangling purchase-cycle references using the latest receipt
-    // recorded before this expense, including same-day transaction ordering.
     if(t.type==="expense"&&(t.bucket==="safe"||t.bucket==="living")
       &&t.cycleIncomeId&&!knownIncomeIds.has(t.cycleIncomeId)){
-      const owner=cycleIncomes.filter(row=>row.date<t.date
-        ||(row.date===t.date&&txStamp(row)<txStamp(t))).slice(-1)[0];
-      if(owner&&t.cycleIncomeId!==owner.id){
-        t.cycleIncomeId=owner.id;
-        changed=true;
-      }
+      const owner=latestCycleIncomeBefore(cycleIncomes,t);
+      if(owner&&t.cycleIncomeId!==owner.id){t.cycleIncomeId=owner.id;changed=true;}
     }
     if(t.type!=="living_settlement")return;
-    const before=JSON.stringify([t.sourceIncomeId,t.allowance,t.manualActualSpent,t.actualSpent]);
-
     const date=t.coveredDate||t.date||"";
-    const info=livingDayInfo(date);
-    const oldSource=S.tx.find(x=>x.id===t.sourceIncomeId&&x.type==="income");
+    beforeById.set(t.id,JSON.stringify([t.sourceIncomeId,t.allowance,t.manualActualSpent,t.actualSpent]));
+    const info=livingDayInfo(date),oldSource=incomeById.get(t.sourceIncomeId);
     if(info.covered){
       t.allowance=N(info.allowance);
-      // Always follow the receipt that actually reserved this living date.
-      // Later receipts with zero living allocation cannot take ownership.
-      const ownerId=info.incomeId;
-      if(t.sourceIncomeId!==ownerId)t.sourceIncomeId=ownerId;
+      if(t.sourceIncomeId!==info.incomeId)t.sourceIncomeId=info.incomeId;
     }else if(oldSource?.deductLiving===false){
-      // 旧的自动/手动结算保留流水，但不再释放未实际预留的生活额度。
-      // 已发生的手工生活消费继续由日常支出余额承担。
-      t.allowance=0;
-      t.sourceIncomeId="";
+      t.allowance=0;t.sourceIncomeId="";
     }
-
+    if(!t.autoSettled&&t.manualActualSpent===undefined)t.manualActualSpent=N(t.actualSpent);
+    settlements.push(t);
+  });
+  const hasAutoSettlements=settlements.some(t=>t.autoSettled);
+  const dailyCover=hasAutoSettlements?dailyExpenseLivingCoverMap():null;
+  settlements.forEach(t=>{
+    const date=t.coveredDate||t.date||"";
     if(t.autoSettled){
       const batch=livingBatchShareForDate(date);
       const afterBatch=Math.max(0,N(t.allowance)-batch);
-      const dailyDraw=Math.min(afterBatch,Math.max(0,N(dailyExpenseLivingCoverMap(date).byDate[date])));
-      // 自动补记继续保持“当天额度最终结清”的保守规则，同时优先给当天日常支出留出额度。
-      // 这样跨到第二天后，日常支出仍按“基础生活 → 零花钱 → 储蓄”承担，零花钱不会被反向重复扣减。
+      const dailyDraw=Math.min(afterBatch,Math.max(0,N(dailyCover.byDate[date])));
       t.manualActualSpent=Math.max(0,afterBatch-dailyDraw);
-    }else if(t.manualActualSpent===undefined){
-      t.manualActualSpent=N(t.actualSpent);
     }
-
     t.actualSpent=livingSettlementEffectiveActual(t);
-    if(JSON.stringify([t.sourceIncomeId,t.allowance,t.manualActualSpent,t.actualSpent])!==before)changed=true;
+    if(JSON.stringify([t.sourceIncomeId,t.allowance,t.manualActualSpent,t.actualSpent])!==beforeById.get(t.id))changed=true;
   });
   return changed;
 }
 function autoSettlePastLivingDays(){
   const map=livingReservationMap();
-  const existing=new Set(
-    S.tx
-      .filter(t=>t.type==="living_settlement")
-      .map(t=>t.coveredDate||t.date||"")
-  );
+  const existing=new Set(S.tx.filter(t=>t.type==="living_settlement").map(t=>t.coveredDate||t.date||""));
   const today=td();
-  let created=0;
-  let stamp=Date.now();
-
+  let created=0,stamp=Date.now();
+  const dailyCover=dailyExpenseLivingCoverMap();
   Object.entries(map).forEach(([incomeId,info])=>{
     (info.days||[]).forEach(date=>{
       const allowance=livingRateForDate(date);
       if(!date||date>=today||existing.has(date)||allowance<=0)return;
-
       const batch=livingBatchShareForDate(date);
       const afterBatch=Math.max(0,allowance-batch);
-      const dailyDraw=Math.min(afterBatch,Math.max(0,N(dailyExpenseLivingCoverMap(date).byDate[date])));
+      const dailyDraw=Math.min(afterBatch,Math.max(0,N(dailyCover.byDate[date])));
       const manual=Math.max(0,afterBatch-dailyDraw);
-      const actual=manual+batch;
-
-      S.tx.push({
-        id:"lsauto"+(stamp++),
-        date,
-        type:"living_settlement",
-        coveredDate:date,
-        sourceIncomeId:incomeId,
-        allowance,
-        manualActualSpent:manual,
-        actualSpent:actual,
-        autoSettled:true,
-        autoSettledAt:Date.now()
-      });
-      existing.add(date);
-      created++;
+      S.tx.push({id:"lsauto"+(stamp++),date,type:"living_settlement",coveredDate:date,
+        sourceIncomeId:incomeId,allowance,manualActualSpent:manual,actualSpent:manual+batch,
+        autoSettled:true,autoSettledAt:Date.now()});
+      existing.add(date);created++;
     });
   });
-
-  if(created>0){invalidateCalculationScope();syncLivingSettlementTotals();}
+  if(created>0)invalidateCalculationScope();
   return created;
 }
 // Display signed daily usage separately from spendable allowance and posted cash.
@@ -11428,35 +11405,45 @@ function applySavingExpenseWalletAllocation(t,reverse=false){
 // Conservatively repair unambiguous legacy pairs. Never infer an unspecified
 // channel or manufacture a missing expense. Original metadata remains local.
 function reconcileLegacyShortTransfers(){
-  const rows=S.tx||[];
-  const shares=S.settings.ordinaryWalletShares||(S.settings.ordinaryWalletShares={});
+  const rows=S.tx||[],shares=S.settings.ordinaryWalletShares||(S.settings.ordinaryWalletShares={});
   const names=new Map((S.shortAccounts||[]).map(a=>[a.id,a.name]));
-  let changed=false;
+  const outboundByKey=new Map(),inboundByKey=new Map();
+  const key=(date,amount,note)=>JSON.stringify([String(date||""),Math.round(N(amount)*100),String(note||"").trim()]);
+  const add=(map,k,t)=>{if(!map.has(k))map.set(k,[]);map.get(k).push(t);};
   const equal=(a,b)=>Math.round(N(a)*100)===Math.round(N(b)*100);
+  rows.forEach(t=>{
+    if(t.type!=="short_transfer"||t.shortInternalTransferId)return;
+    if(t.direction==="out"&&t.walletToAccountId&&names.get(t.shortAccountId)){
+      add(outboundByKey,key(t.date,t.amount,"从"+names.get(t.shortAccountId)+"转过来的"),t);
+    }
+    if(t.direction==="in"&&!t.walletFromAccountId)add(inboundByKey,key(t.date,t.amount,t.note),t);
+  });
+  let changed=false;
   for(const inbound of rows){
-    if(inbound.type!=="short_transfer"||inbound.direction!=="in"||inbound.shortInternalTransferId||inbound.walletFromAccountId||N(inbound.pocketPortion)>0||N(inbound.externalPortion)>0)continue;
-    const candidates=rows.filter(out=>out.type==="short_transfer"&&out.direction==="out"&&!out.shortInternalTransferId&&out.walletToAccountId&&out.shortAccountId!==inbound.shortAccountId&&out.date===inbound.date&&equal(out.amount,inbound.amount)&&txStamp(out)<txStamp(inbound)&&names.get(out.shortAccountId)&&String(inbound.note||"").trim()==="从"+names.get(out.shortAccountId)+"转过来的");
+    if(inbound.type!=="short_transfer"||inbound.direction!=="in"||inbound.shortInternalTransferId
+      ||inbound.walletFromAccountId||N(inbound.pocketPortion)>0||N(inbound.externalPortion)>0)continue;
+    const k=key(inbound.date,inbound.amount,inbound.note);
+    const candidates=(outboundByKey.get(k)||[]).filter(out=>
+      out.shortAccountId!==inbound.shortAccountId&&txStamp(out)<txStamp(inbound));
     if(candidates.length!==1)continue;
-    const out=candidates[0];
-    const reverseCandidates=rows.filter(other=>other.type==="short_transfer"&&other.direction==="in"&&!other.shortInternalTransferId&&!other.walletFromAccountId&&other.date===out.date&&equal(other.amount,out.amount)&&String(other.note||"").trim()==="从"+names.get(out.shortAccountId)+"转过来的");
+    const out=candidates[0],reverseCandidates=inboundByKey.get(k)||[];
     if(reverseCandidates.length!==1)continue;
-    const id=out.walletOrdinaryShareAccountId||out.walletToAccountId;
-    const delta=Math.max(0,N(out.walletOrdinaryShareDelta));
+    const id=out.walletOrdinaryShareAccountId||out.walletToAccountId,delta=Math.max(0,N(out.walletOrdinaryShareDelta));
     if(id&&equal(shares[id],delta))shares[id]=0;
-    const pair="legacy_"+out.id;
-    out.legacyShortWallet={walletToAccountId:out.walletToAccountId,walletOrdinaryShareAccountId:out.walletOrdinaryShareAccountId||"",walletOrdinaryShareDelta:delta};
+    out.legacyShortWallet={walletToAccountId:out.walletToAccountId,
+      walletOrdinaryShareAccountId:out.walletOrdinaryShareAccountId||"",walletOrdinaryShareDelta:delta};
     delete out.walletToAccountId;
-    out.walletOrdinaryShareAccountId="";
-    out.walletOrdinaryShareDelta=0;
-    out.shortInternalTransferId=pair;
-    inbound.shortInternalTransferId=pair;
-    changed=true;
+    out.walletOrdinaryShareAccountId="";out.walletOrdinaryShareDelta=0;
+    const pair="legacy_"+out.id;
+    out.shortInternalTransferId=pair;inbound.shortInternalTransferId=pair;changed=true;
   }
-  // A same-day, same-channel, exact amount withdrawal immediately followed
-  // by a savings expense can leave a stale stored allocation in old builds.
   for(let j=1;j<rows.length;j++){
     const t=rows[j],out=rows[j-1];
-    if(t.type!=="expense"||t.bucket!=="saving"||t.savingExpenseWalletChecked||out.type!=="short_transfer"||out.direction!=="out"||out.shortInternalTransferId||t.date!==out.date||!t.walletAccountId||t.walletAccountId!==out.walletToAccountId||!equal(t.amount,out.amount)||!equal(shares[t.walletAccountId],out.walletOrdinaryShareDelta)||!equal(out.walletOrdinaryShareDelta,t.amount))continue;
+    if(t.type!=="expense"||t.bucket!=="saving"||t.savingExpenseWalletChecked
+      ||out.type!=="short_transfer"||out.direction!=="out"||out.shortInternalTransferId
+      ||t.date!==out.date||!t.walletAccountId||t.walletAccountId!==out.walletToAccountId
+      ||!equal(t.amount,out.amount)||!equal(shares[t.walletAccountId],out.walletOrdinaryShareDelta)
+      ||!equal(out.walletOrdinaryShareDelta,t.amount))continue;
     applySavingExpenseWalletAllocation(t);changed=true;
   }
   if(changed)save();
@@ -12310,19 +12297,41 @@ deleteProject.onclick=()=>{
 
 /* Income recording */
 function openIncome(){return readView(()=>openIncomeRead());}
+let incomeOpenToken=0;
 function openIncomeRead(){
   incPlan.innerHTML='<option value="__extra__">单次额外收入</option>'+S.incomePlans.map(p=>`<option value="${p.id}">${esc(p.name)} · ${M(p.amount)}</option>`).join("");
   const next=nextPlannedIncome();
-  if(next) incPlan.value=next.id;
+  if(next)incPlan.value=next.id;
   document.getElementById("incPocketRollover").value="reset";
   const received=document.getElementById("incReceivedDate");
   received.max=td();received.value=td();
-  syncIncomeFromPlan();
   wallet_income.value=Wallets.account(S.settings.walletIncomeDefault)?S.settings.walletIncomeDefault:"";
   refreshIncomeSavingDestination();
+  projectSuggest.innerHTML='<div class="note">正在准备本次收入分配建议…</div>';
   incomeSheet.classList.add("show");
+  const token=++incomeOpenToken;
+  incPlan.disabled=true;
+  saveIncome.disabled=true;
+  saveIncome.textContent="正在计算…";
+  requestAnimationFrame(()=>{
+    if(token!==incomeOpenToken||!incomeSheet.classList.contains("show"))return;
+    syncIncomeFromPlan();
+    incPlan.disabled=false;
+    saveIncome.textContent="确认到账并分配";
+  });
 }
-incPlan.onchange=syncIncomeFromPlan;
+incPlan.onchange=()=>{
+  const token=++incomeOpenToken;
+  incPlan.disabled=true;
+  saveIncome.disabled=true;
+  saveIncome.textContent="正在更新…";
+  requestAnimationFrame(()=>{
+    if(token!==incomeOpenToken||!incomeSheet.classList.contains("show"))return;
+    syncIncomeFromPlan();
+    incPlan.disabled=false;
+    saveIncome.textContent="确认到账并分配";
+  });
+};
 function syncIncomeFromPlan(){return readView(()=>syncIncomeFromPlanRead());}
 function syncIncomeFromPlanRead(){
   const isExtra=incPlan.value==="__extra__";
@@ -12515,7 +12524,7 @@ function projectSuggestionInputs(){
   projectSuggest.innerHTML=projectHtml+repayHtml+lightHtml;
   if(window.projectIncomeHoldingFields)projectIncomeHoldingFields(projectSuggest,false);
   document.querySelectorAll(".projectContrib,.projectRepayContrib,.lightPlanContrib")
-    .forEach(x=>x.addEventListener("input",recalcIncomeSummary));
+    .forEach(x=>x.addEventListener("input",()=>scheduleIncomeCalculation(false)));
   projectSuggest.querySelectorAll(".incomeFillPlannedGap").forEach(btn=>
     btn.addEventListener("click",()=>fillIncomeProjectGap(btn.dataset.id))
   );
@@ -12613,10 +12622,24 @@ function recalcIncomeSummaryRead(){
   saveIncome.disabled=false;
   refreshIncomeSavingDestination();
 }
-[incAmount,incSaving,incNextDate].forEach(x=>x.addEventListener("input",()=>x===incNextDate?recalcIncome():recalcIncomeSummary()));
-document.getElementById("incReceivedDate").addEventListener("change",recalcIncome);
-[incDeductLiving,incDeductBills].forEach(x=>x.addEventListener("change",recalcIncome));
-document.getElementById("incPocketRollover").addEventListener("change",recalcIncomeSummary);
+let incomeCalculationFrame=0,incomeCalculationNeedsFull=false;
+function scheduleIncomeCalculation(full){
+  incomeCalculationNeedsFull=incomeCalculationNeedsFull||!!full;
+  if(incomeCalculationFrame)return;
+  incomeCalculationFrame=requestAnimationFrame(()=>{
+    incomeCalculationFrame=0;
+    const runFull=incomeCalculationNeedsFull;
+    incomeCalculationNeedsFull=false;
+    if(!incomeSheet.classList.contains("show"))return;
+    if(runFull)recalcIncome();
+    else recalcIncomeSummary();
+  });
+}
+[incAmount,incSaving].forEach(x=>x.addEventListener("input",()=>scheduleIncomeCalculation(false)));
+incNextDate.addEventListener("input",()=>scheduleIncomeCalculation(true));
+document.getElementById("incReceivedDate").addEventListener("change",()=>scheduleIncomeCalculation(true));
+[incDeductLiving,incDeductBills].forEach(x=>x.addEventListener("change",()=>scheduleIncomeCalculation(true)));
+document.getElementById("incPocketRollover").addEventListener("change",()=>scheduleIncomeCalculation(false));
 
 markIncomePending.onclick=()=>{
   const plan=S.incomePlans.find(x=>x.id===incPlan.value);
@@ -12643,11 +12666,12 @@ markIncomePending.onclick=()=>{
 
   save();
   closeSheet("incomeSheet");
-  render();
   msg("已记录这笔收入暂未到账");
+  requestAnimationFrame(()=>requestAnimationFrame(()=>render()));
 };
 
 saveIncome.onclick=()=>{
+  if(saveIncome.dataset.processing==="1")return;
   const amount=N(incAmount.value),saving=N(incSaving.value),selectedPlan=incPlan.value;
   const isExtra=selectedPlan==="__extra__";
   const planId=isExtra?"":selectedPlan;
@@ -12727,6 +12751,9 @@ saveIncome.onclick=()=>{
       living,bills,billItems,projects:[...projects,...repayments],lightPlans,safe}
   };
 
+  saveIncome.dataset.processing="1";
+  saveIncome.disabled=true;
+  saveIncome.textContent="正在保存…";
   const priorIncomeTx=S.tx;
   const priorCycleRows=cycleIncomeRows().map(x=>({...x}));
   if(pending){
@@ -12737,31 +12764,36 @@ saveIncome.onclick=()=>{
   }
   if(!projectIncomeHoldingSync(tx)){
     S.tx=priorIncomeTx;
+    saveIncome.dataset.processing="";
+    saveIncome.disabled=false;
+    saveIncome.textContent="确认到账并分配";
     return msg("专项存放转账导致支付渠道余额不足，请核对账户和金额");
   }
-
   if(plan){
-    if(plan.freq==="none"){
-      // One-time income may have no date. Once recorded, clear any optional scheduled date.
-      plan.nextDate="";
-    }else{
+    if(plan.freq==="none")plan.nextDate="";
+    else{
       let nd=nextAfter(plan.nextDate||td(),plan.freq);
       while(nd&&nd<=td())nd=nextAfter(nd,plan.freq);
       plan.nextDate=nd;
     }
   }
-
   if(recurring&&start<td())rebindReceiptDateCycles(priorCycleRows);
-  syncLivingSettlementTotals();
+  // render() performs settlement reconciliation; avoid running the same pass twice.
   applyIncomeOrdinaryWalletAllocation(tx);
   incIncomeNote.value="";
   save();
   closeSheet("incomeSheet");
-  render();
   msg(pending
     ?"已把暂未到账记录更新为实际到账"
     :(safe<=0?"已记录；零花钱为 0 或负数，已标红":"收入已分配"));
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{
+    render();
+    saveIncome.dataset.processing="";
+    saveIncome.disabled=false;
+    saveIncome.textContent="确认到账并分配";
+  }));
 };
+
 
 
 /* Daily living settlement */
@@ -15790,9 +15822,12 @@ if(currentBillRepairChanged)save();
 livingRateSchedule=startupMemo(livingRateSchedule);
 livingRateForDate=startupMemo(livingRateForDate);
 livingReservationMap=startupMemo(livingReservationMap);
+livingReservationDateMap=startupMemo(livingReservationDateMap);
 livingDayInfo=startupMemo(livingDayInfo);
 livingBatchRows=startupMemo(livingBatchRows);
 livingBatchShareForDate=startupMemo(livingBatchShareForDate);
+livingBatchBudgetShareForDate=startupMemo(livingBatchBudgetShareForDate);
+livingBatchShortShareForDate=startupMemo(livingBatchShortShareForDate);
 cycleIncomeRows=startupMemo(cycleIncomeRows);
 lateIncomeGapMap=startupMemo(lateIncomeGapMap);
 lightPlanReserveUsageMap=startupMemo(lightPlanReserveUsageMap);
