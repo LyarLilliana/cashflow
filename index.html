@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-193";
+  const build="10-194";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -3347,7 +3347,7 @@ details[open]>summary .savingsFoldChevron::before,
         <div class="explainRow"><span>多日支出已直接扣除</span><strong id="livingSumBatch">¥0</strong></div>
         <div class="explainRow"><span id="livingSumRemainingLabel">扣除后剩余</span><strong id="livingSumRemaining">¥0</strong></div>
         <div class="explainRow"><span>日常支出抵扣</span><strong id="livingSumDaily">¥0</strong></div>
-        <div class="explainRow"><span>今天另外支出</span><strong id="livingSumManual">¥0</strong></div>
+        <div class="explainRow"><span>另外占用基础生活额度</span><strong id="livingSumManual">¥0</strong></div>
         <div class="explainRow total"><span id="livingReleaseLabel">结算后转入零花钱</span><strong id="livingReleaseAmount">¥0</strong></div>
       </div>
 
@@ -5009,7 +5009,7 @@ function accounting(asOf=td()){
     }
 
     if(t.type==="living_settlement"){
-      const allowance=N(t.allowance),actual=livingSettlementEffectiveActual(t);
+      const allowance=N(t.allowance),actual=livingSettlementBudgetActual(t);
       const date=t.coveredDate||t.date||"";
       const grossRelease=allowance-livingSettlementBudgetActual(t);
       const dailyDraw=Math.min(
@@ -5781,7 +5781,7 @@ function livingBatchShortShareForDate(date){
 function livingBatchSourcesForDate(date){
   return livingBatchRows().map(t=>{
     const row=livingBatchAllocationRows(t).find(x=>x.date===date);
-    return row?{t,amount:N(row.amount),shortPaid:N(row.amount)-N(row.budgetAmount)}:null;
+    return row&&N(row.budgetAmount)>0?{t,amount:N(row.budgetAmount)}:null;
   }).filter(Boolean);
 }
 function livingSettlementManualActual(t){
@@ -5799,7 +5799,8 @@ function livingSettlementShortPaid(t){
   return p?Math.min(livingSettlementManualActual(t),Math.max(0,N(p.amount))):0;
 }
 function livingSettlementBudgetActual(t){
-  return livingSettlementEffectiveActual(t)-livingSettlementShortPaid(t)-livingBatchShortShareForDate(t.coveredDate||t.date);
+  if(!t)return 0;
+  return Math.round((Math.max(0,livingSettlementManualActual(t)-livingSettlementShortPaid(t))+livingBatchBudgetShareForDate(t.coveredDate||t.date))*100)/100;
 }
 function livingSettlementEffectiveActual(t){
   if(!t)return 0;
@@ -5855,11 +5856,11 @@ function livingSettlementDailyDraw(t){
 }
 function livingSettlementTotalUsed(t){
   if(!t)return 0;
-  return livingSettlementEffectiveActual(t)+livingSettlementDailyDraw(t);
+  return livingSettlementBudgetActual(t)+livingSettlementDailyDraw(t);
 }
 function livingSettlementRemaining(t){
   if(!t)return 0;
-  return N(t.allowance)-livingSettlementTotalUsed(t)+livingSettlementShortPaid(t)+livingBatchShortShareForDate(t.coveredDate||t.date)+N(livingBatchOverrunMap().byDate[t.coveredDate||t.date]);
+  return N(t.allowance)-livingSettlementTotalUsed(t)+N(livingBatchOverrunMap().byDate[t.coveredDate||t.date]);
 }
 function syncLivingSettlementTotals(){return reconciliationPass(syncLivingSettlementTotalsRead);}
 function syncLivingSettlementTotalsRead(){
@@ -5893,7 +5894,7 @@ function syncLivingSettlementTotalsRead(){
   settlements.forEach(t=>{
     const date=t.coveredDate||t.date||"";
     if(t.autoSettled){
-      const batch=livingBatchShareForDate(date);
+      const batch=livingBatchBudgetShareForDate(date);
       const afterBatch=Math.max(0,N(t.allowance)-batch);
       const dailyDraw=Math.min(afterBatch,Math.max(0,N(dailyCover.byDate[date])));
       t.manualActualSpent=Math.max(0,afterBatch-dailyDraw);
@@ -5918,12 +5919,12 @@ function autoSettlePastLivingDaysRead(){
   const dailyCover=dailyExpenseLivingCoverMap();
   let stamp=Date.now();
   pending.forEach(({incomeId,date,allowance})=>{
-    const batch=livingBatchShareForDate(date);
+    const batch=livingBatchBudgetShareForDate(date);
     const afterBatch=Math.max(0,allowance-batch);
     const dailyDraw=Math.min(afterBatch,Math.max(0,N(dailyCover.byDate[date])));
     const manual=Math.max(0,afterBatch-dailyDraw);
     S.tx.push({id:"lsauto"+(stamp++),date,type:"living_settlement",coveredDate:date,
-      sourceIncomeId:incomeId,allowance,manualActualSpent:manual,actualSpent:manual+batch,
+      sourceIncomeId:incomeId,allowance,manualActualSpent:manual,actualSpent:manual+livingBatchShareForDate(date),
       autoSettled:true,autoSettledAt:Date.now()});
     existing.add(date);
   });
@@ -5934,7 +5935,7 @@ function autoSettlePastLivingDaysRead(){
 function livingDisplayDifference(date=td()){
   const info=dailyLivingBudgetInfo(date);
   const settlement=livingSettlementForDate(date);
-  const actual=settlement?livingSettlementEffectiveActual(settlement)-livingBatchShortShareForDate(date):livingBatchBudgetShareForDate(date);
+  const actual=settlement?livingSettlementBudgetActual(settlement):livingBatchBudgetShareForDate(date);
   return Math.round((N(settlement?.allowance??info.allowance)-actual-N(dailyExpenseLivingCoverMap(date).byDate[date]))*100)/100;
 }
 function livingDifferenceText(value){
@@ -8151,7 +8152,7 @@ function txHtml(t,del=false,edit=false,effects=null){
   }
   if(t.type==="living_settlement"){
     const actual=livingSettlementTotalUsed(t);
-    const batch=livingBatchShareForDate(t.coveredDate||t.date);
+    const batch=livingBatchBudgetShareForDate(t.coveredDate||t.date);
     const release=livingSettlementRemaining(t);
     const title=t.autoSettled
       ?"基础生活按计划自动结算"
@@ -11853,7 +11854,9 @@ function spendingBreakdownForRange(start="",end=""){
       return;
     }
     if(t.type==="living_settlement"||t.type==="living_batch"){
-      living+=amount;
+      const short=Math.min(amount,Math.max(0,t.type==="living_batch"?N(t.batchShortPaid):livingSettlementShortPaid(t)));
+      living+=amount-short;
+      saving+=short;
       return;
     }
 
@@ -12953,7 +12956,7 @@ function openLivingSettlementRead(){
   }
 
   const allowance=N(existing?.allowance||info.allowance);
-  const batch=livingBatchShareForDate(td());
+  const batch=livingBatchBudgetShareForDate(td());
   const sources=livingBatchSourcesForDate(td());
 
   if(info.fallback&&!existing){
@@ -12972,7 +12975,7 @@ function openLivingSettlementRead(){
 
     paintLivingDifference("livingAllowanceLabel","livingAllowance",livingDisplayDifference(td()),"今日基础生活");
     livingSumAllowance.textContent=M(allowance);
-    livingSumBatch.textContent=batch>0?"-"+M(livingBatchBudgetShareForDate(td()))+(livingBatchShortShareForDate(td())>0?" · 储蓄 "+M(livingBatchShortShareForDate(td())):""):M(0);
+    livingSumBatch.textContent=batch>0?"-"+M(batch):M(0);
     paintLivingDifference("livingSumRemainingLabel","livingSumRemaining",allowance-livingBatchBudgetShareForDate(td()),"扣除后");
     livingSumManual.textContent=M(0);
      livingSumDaily.textContent=dailyDraw>0?"-"+M(dailyDraw):M(0);
@@ -13003,10 +13006,10 @@ function openLivingSettlementRead(){
   }
   paintLivingDifference("livingAllowanceLabel","livingAllowance",livingDisplayDifference(td()),"今日基础生活");
   livingSumAllowance.textContent=M(allowance);
-  livingSumBatch.textContent=batch>0?"-"+M(livingBatchBudgetShareForDate(td()))+(livingBatchShortShareForDate(td())>0?" · 储蓄 "+M(livingBatchShortShareForDate(td())):""):M(0);
+  livingSumBatch.textContent=batch>0?"-"+M(batch):M(0);
   paintLivingDifference("livingSumRemainingLabel","livingSumRemaining",remaining,"扣除后");
   const sourceText=sources.length
-    ?sources.map(x=>`${x.t.note||"多日支出"} ${M(x.amount)}${x.shortPaid>0?"（储蓄 "+M(x.shortPaid)+"）":""}`).join(" · ")
+    ?sources.map(x=>`${x.t.note||"多日支出"} ${M(x.amount)}`).join(" · ")
     :"";
   livingSettleMeta.textContent=existing
     ?`${td()} · 已结算，可重新修改 · 原始预留 ${M(allowance)}${sourceText?" · 已扣 "+sourceText:""}`
@@ -13020,7 +13023,7 @@ function recalcLivingSettlementRead(){
   const info=livingDayInfo(td());
   const existing=livingSettlementForDate(td());
   const allowance=N(existing?.allowance||info.allowance);
-  const batch=livingBatchShareForDate(td());
+  const batch=livingBatchBudgetShareForDate(td());
   const remaining=allowance-livingBatchBudgetShareForDate(td());
   const manual=Math.max(0,N(livingActualSpent.value));
   // A batch purchase was paid on its own recorded payment date.
@@ -13033,11 +13036,12 @@ function recalcLivingSettlementRead(){
 
   paintLivingDifference("livingAllowanceLabel","livingAllowance",livingDisplayDifference(td()),"今日基础生活");
   livingSumAllowance.textContent=M(allowance);
-  livingSumBatch.textContent=batch>0?"-"+M(livingBatchBudgetShareForDate(td()))+(livingBatchShortShareForDate(td())>0?" · 储蓄 "+M(livingBatchShortShareForDate(td())):""):M(0);
+  livingSumBatch.textContent=batch>0?"-"+M(batch):M(0);
   paintLivingDifference("livingSumRemainingLabel","livingSumRemaining",remaining,"扣除后");
-  livingSumManual.textContent=manual>0?"-"+M(manual):M(0);
+  const manualBudget=Math.max(0,manual-shortPaid);
+  livingSumManual.textContent=manualBudget>0?"-"+M(manualBudget):M(0);
   livingSumDaily.textContent=dailyDraw>0?"-"+M(dailyDraw):M(0);
-  paintLivingDifference("livingAllowanceLabel","livingAllowance",allowance-livingBatchBudgetShareForDate(td())-manual-dailyDraw,"今日基础生活");
+  paintLivingDifference("livingAllowanceLabel","livingAllowance",allowance-livingBatchBudgetShareForDate(td())-manualBudget-dailyDraw,"今日基础生活");
 
   if(release>=0){
     livingReleaseLabel.textContent=shortPaid?"储蓄支付 · 原预留释放至零花钱":"结算后转入零花钱";
@@ -13139,7 +13143,7 @@ function renderPastLivingSettlements(){
       if(t._fallback){
         const used=fallbackLivingUsedForDate(date);
         const returned=Math.max(0,N(t.allowance)-used);
-        const batch=livingBatchShareForDate(date);
+        const batch=livingBatchBudgetShareForDate(date);
         const daily=Math.max(0,N(dailyExpenseLivingCoverMap().byDate[date]));
         const batchMeta=batch>0?` · 分摊 ${M(batch)}`:"";
         const dailyMeta=daily>0?` · 日常支出占用 ${M(daily)}`:"";
@@ -13158,10 +13162,10 @@ function renderPastLivingSettlements(){
         </div>`;
       }
 
-      const explicitActual=livingSettlementEffectiveActual(t);
+      const explicitActual=livingSettlementBudgetActual(t);
       const dailyDraw=livingSettlementDailyDraw(t);
       const actual=explicitActual+dailyDraw;
-      const batch=livingBatchShareForDate(date);
+      const batch=livingBatchBudgetShareForDate(date);
       const release=livingSettlementRemaining(t);
       const status=t.autoSettled
         ?'<span class="pastLivingStatus">自动</span>'
@@ -14523,7 +14527,7 @@ function openTxEditRead(id){
 
     refreshExpenseEditFields(t,t.refId||"");
   }else if(t.type==="living_settlement"){
-    const batch=livingBatchShareForDate(t.coveredDate||t.date);
+    const batch=livingBatchBudgetShareForDate(t.coveredDate||t.date);
     editTxTitle.textContent=t.autoSettled?"修改自动基础生活结算":"修改基础生活结算";
     editTxFields.innerHTML=`
       <div class="subCard">
