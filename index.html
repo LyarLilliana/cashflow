@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-190";
+  const build="10-191";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -1764,6 +1764,7 @@ input:focus,select:focus{border-color:#A6BFB6;box-shadow:0 0 0 3px rgba(47,111,9
 .panel{display:none}.panel.active{display:block}
 .sheet{position:fixed;inset:0;background:rgba(24,30,28,.28);z-index:20;display:none;align-items:flex-end;overscroll-behavior:contain}
 .sheet.show{display:flex}
+button,[role="button"],.sectionToggle{touch-action:manipulation}
 .sheetCard{
   width:100%;max-width:760px;margin:0 auto;background:var(--bg);border-radius:24px 24px 0 0;
   padding:18px 14px calc(22px + env(safe-area-inset-bottom));
@@ -3733,7 +3734,7 @@ details[open]>summary .savingsFoldChevron::before,
 </div></div>
 <div class="toast" id="toast"></div>
 
-<script src="./wallet-accounts.js?v=10-190"></script>
+<script src="./wallet-accounts.js?v=10-191"></script>
 <script>
 const KEY="safespend_cashflow_v73";
 const OLD_KEYS=["safespend_cashflow_v72","safespend_cashflow_v71","safespend_cashflow_v70","safespend_cashflow_v69","safespend_cashflow_v68","safespend_cashflow_v67","safespend_cashflow_v66","safespend_cashflow_v65","safespend_cashflow_v64","safespend_cashflow_v63","safespend_cashflow_v62","safespend_cashflow_v61","safespend_cashflow_v60","safespend_cashflow_v59","safespend_cashflow_v58","safespend_cashflow_v57","safespend_cashflow_v56","safespend_cashflow_v55","safespend_cashflow_v54","safespend_cashflow_v53","safespend_cashflow_v52","safespend_cashflow_v51","safespend_cashflow_v50","safespend_cashflow_v49","safespend_cashflow_v48","safespend_cashflow_v47","safespend_cashflow_v46","safespend_cashflow_v45","safespend_cashflow_v44","safespend_cashflow_v43","safespend_cashflow_v42","safespend_cashflow_v41","safespend_cashflow_v40","safespend_cashflow_v39","safespend_cashflow_v38","safespend_cashflow_v37","safespend_cashflow_v36","safespend_cashflow_v35","safespend_cashflow_v34","safespend_cashflow_v33","safespend_cashflow_v32","safespend_cashflow_v31","safespend_cashflow_v30","safespend_cashflow_v29","safespend_cashflow_v28","safespend_cashflow_v27","safespend_cashflow_v26","safespend_cashflow_v25","safespend_cashflow_v24","safespend_cashflow_v23","safespend_cashflow_v22","safespend_cashflow_v21","safespend_cashflow_v20","safespend_cashflow_v19","safespend_cashflow_v18","safespend_cashflow_v17","safespend_cashflow_v16","safespend_cashflow_v15","safespend_cashflow_v14","safespend_cashflow_v13","safespend_cashflow_v12","safespend_cashflow_v11","safespend_cashflow_v10","safespend_cashflow_v9","safespend_cashflow_v8","safespend_cashflow_v7","safespend_cashflow_v6","safespend_cashflow_v5","safespend_cashflow_v4","safespend_cashflow_v3","laiya_cashflow_pwa_v2"];
@@ -3911,7 +3912,9 @@ function normalize(d){
   });
   return s;
 }
+var ledgerRevision=0;
 function save(){
+  ledgerRevision++;
   // A write invalidates any read-only calculation pass, including migrations
   // that are triggered by a wallet view.
   if(typeof invalidateCalculationScope==="function")invalidateCalculationScope();
@@ -4285,7 +4288,8 @@ function effectiveExpenseCycleIncomeId(t){
   const stored=String(t?.cycleIncomeId||"");
   if(!t||t.type!=="expense"||(t.bucket!=="safe"&&t.bucket!=="living"))return stored;
   const rows=cycleIncomeRows();
-  const current=rows.filter(r=>r.date===t.date).slice(-1)[0];
+  const candidate=latestCycleIncomeOnOrBeforeDate(rows,t.date);
+  const current=candidate?.date===t.date?candidate:null;
   if(current&&stored&&stored!==current.id&&txStamp(t)>txStamp(current)){
     const old=rows.find(r=>r.id===stored);
     if(old&&old.date<=current.date)return current.id;
@@ -5669,7 +5673,7 @@ function livingSettlementBudgetOwner(t){
   // Funding ownership (sourceIncomeId) remains separate from pocket ownership.
   if(!S.settings.pocketSettlementFrom||date>=S.settings.pocketSettlementFrom){
     const rows=cycleIncomeRows();
-    return latestCycleIncomeBefore(rows,t)?.id||cycleIncomeIdForDate(date);
+    return latestCycleIncomeBefore(rows,t.date===date?t:{...t,date})?.id||cycleIncomeIdForDate(date);
   }
   const funded=livingDayInfo(date);
   return funded.covered&&funded.incomeId
@@ -5857,7 +5861,8 @@ function livingSettlementRemaining(t){
   if(!t)return 0;
   return N(t.allowance)-livingSettlementTotalUsed(t)+livingSettlementShortPaid(t)+livingBatchShortShareForDate(t.coveredDate||t.date)+N(livingBatchOverrunMap().byDate[t.coveredDate||t.date]);
 }
-function syncLivingSettlementTotals(){
+function syncLivingSettlementTotals(){return reconciliationPass(syncLivingSettlementTotalsRead);}
+function syncLivingSettlementTotalsRead(){
   let changed=false;
   const incomeRows=S.tx.filter(t=>t.type==="income");
   const knownIncomeIds=new Set(incomeRows.map(t=>t.id));
@@ -5898,7 +5903,8 @@ function syncLivingSettlementTotals(){
   });
   return changed;
 }
-function autoSettlePastLivingDays(){
+function autoSettlePastLivingDays(){return reconciliationPass(autoSettlePastLivingDaysRead);}
+function autoSettlePastLivingDaysRead(){
   const map=livingReservationMap();
   const existing=new Set(S.tx.filter(t=>t.type==="living_settlement").map(t=>t.coveredDate||t.date||""));
   const today=td(),pending=[];
@@ -7378,7 +7384,7 @@ function removeProjectTimelineTx(id){
 // Cache only within a single synchronous, read-only UI calculation pass.
 var startupCalcScope=null;
 let startupLazyPanels=null;
-const dirtyHeavyPanels=new Set(["history","savings"]);
+const dirtyHeavyPanels=new Set(["plan","history","savings"]);
 const calculationResultKey=Symbol("calculationResult");
 function invalidateCalculationScope(){
   if(startupCalcScope)startupCalcScope.values.clear();
@@ -7411,6 +7417,30 @@ function startupMemo(fn,ledgerOnly=false){
 function readView(work){
   return withStartupCalculations(true,work);
 }
+function freshCalculationPass(includeLedger,work){
+  const previous=startupCalcScope;
+  startupCalcScope=null;
+  try{return withStartupCalculations(includeLedger,work);}
+  finally{startupCalcScope=previous;invalidateCalculationScope();}
+}
+function reconciliationPass(work){
+  const scope=startupCalcScope;
+  if(scope&&scope.state===S&&scope.tx===S.tx&&!scope.includeLedger)return work();
+  return freshCalculationPass(false,work);
+}
+const previewFrames=new WeakMap();
+function framePreview(root,key,work){
+  let jobs=previewFrames.get(root);
+  if(!jobs){jobs=new Map();previewFrames.set(root,jobs);}
+  if(jobs.has(key))return;
+  const revision=ledgerRevision;
+  jobs.set(key,requestAnimationFrame(()=>{
+    jobs.delete(key);
+    if(revision!==ledgerRevision||!root.isConnected)return;
+    if(root.classList.contains("sheet")&&!root.classList.contains("show"))return;
+    work();
+  }));
+}
 function render(){
   // Recalculate historical settlements before presenting budgets and wallets.
   // Persist corrected ownership even when no new auto-settlement was added.
@@ -7438,7 +7468,11 @@ function render(){
     const active=document.querySelector(".panel.active")?.id||"now";
     // Keep plan and now in sync. Heavy result/savings DOM is updated only
     // when visible, or on the next visit; the underlying ledger is current.
-    if(!startupLazyPanels)renderPlan();
+    refreshCurrentDailyLivingSetting();
+    if(!startupLazyPanels&&active==="plan"){
+      renderPlan();
+      dirtyHeavyPanels.delete("plan");
+    }else dirtyHeavyPanels.add("plan");
     renderNow();
     for(const tab of ["savings","history"]){
       if(!startupLazyPanels&&active===tab){
@@ -8512,7 +8546,10 @@ function refreshStatsCycleSelects(){
     `<option value="${esc(p.id)}">${esc(freqLabel(p.freq)+" · "+p.name)}</option>`).join("");
   for(const id of ["historyCyclePlan","savingCyclePlan"]){
     const el=document.getElementById(id);
-    if(el){el.innerHTML=html;el.value=selectedStatsCyclePlanId;}
+    if(el){
+      if(el.dataset.cycleMarkup!==html){el.innerHTML=html;el.dataset.cycleMarkup=html;}
+      if(el.value!==selectedStatsCyclePlanId)el.value=selectedStatsCyclePlanId;
+    }
   }
   const h=document.getElementById("historyCyclePlanRow");
   const v=document.getElementById("savingCyclePlanRow");
@@ -8928,8 +8965,7 @@ function historySearchTerms(){
   return q?q.split(/\s+/).filter(Boolean):[];
 }
 
-function historySearchFilteredTx(){
-  const rows=historyFilteredTx();
+function historySearchFilteredTx(rows=historyFilteredTx()){
   const terms=historySearchTerms();
   if(!terms.length)return rows;
 
@@ -9184,9 +9220,10 @@ function resultStatsForRange(start="",end=""){
   return periodOutcomeForRange(start,end,historyMode);
 }
 
-function renderHistoryTransactions(){
+function renderHistoryTransactions(){return readView(renderHistoryTransactionsRead);}
+function renderHistoryTransactionsRead(){
   const rangeRows=historyFilteredTx();
-  const rows=historySearchFilteredTx();
+  const rows=historySearchFilteredTx(rangeRows);
   const shown=rows.slice(0,historyVisibleCount);
   const label=historyRangeLabel();
   const searching=historySearchTerms().length>0;
@@ -9304,7 +9341,7 @@ monthTx.addEventListener("contextmenu",e=>{
 
 historySearchInput.addEventListener("input",()=>{
   historyVisibleCount=HISTORY_PAGE_SIZE;
-  renderHistoryTransactions();
+  framePreview(document.getElementById("history"),"search",renderHistoryTransactions);
 });
 
 historyStartDate.addEventListener("change",()=>{
@@ -10786,7 +10823,7 @@ function previewOrdinaryBalanceCorrection(){
   const date=document.getElementById("ordinaryBalanceAdjustmentDate").value||td();
   const input=document.getElementById("ordinaryBalanceAdjustmentTarget").value.trim();
   const target=input===""?NaN:Number(input);
-  const baseline=ordinaryBalanceBaseForDate(date,id);
+  const baseline=shortFormRead(document.getElementById("ordinaryBalanceSheet"),date,"baseline:"+id,()=>ordinaryBalanceBaseForDate(date,id));
   const difference=Number.isFinite(target)?Math.round((target-baseline)*100)/100:null;
   document.getElementById("ordinaryBalanceAdjustmentPreview").textContent=
     "校准前 "+M(baseline)+(difference===null?" · 请填写目标余额":
@@ -10795,6 +10832,7 @@ function previewOrdinaryBalanceCorrection(){
 }
 function openOrdinaryBalanceEditor(id=""){return readView(()=>openOrdinaryBalanceEditorRead(id));}
 function openOrdinaryBalanceEditorRead(id=""){
+  resetShortForm(document.getElementById("ordinaryBalanceSheet"));
   const record=id?S.tx.find(t=>t.id===id&&t.type==="ordinary_balance_adjustment"):null;
   if(id&&!record)return msg("原余额校准记录已更新");
   document.getElementById("ordinaryBalanceAdjustmentId").value=record?.id||"";
@@ -11198,8 +11236,8 @@ const shortFormSnapshots=new WeakMap();
 function resetShortForm(sheet){shortFormSnapshots.delete(sheet);}
 function shortFormRead(sheet,date,key,work){
   let entry=shortFormSnapshots.get(sheet);
-  if(!entry||entry.state!==S||entry.tx!==S.tx||entry.count!==S.tx.length||entry.date!==date){
-    entry={state:S,tx:S.tx,count:S.tx.length,date,values:new Map()};
+  if(!entry||entry.state!==S||entry.tx!==S.tx||entry.count!==S.tx.length||entry.date!==date||entry.revision!==ledgerRevision){
+    entry={state:S,tx:S.tx,count:S.tx.length,date,revision:ledgerRevision,values:new Map()};
     shortFormSnapshots.set(sheet,entry);
   }
   if(!entry.values.has(key))entry.values.set(key,readView(work));
@@ -11477,7 +11515,7 @@ function applyShortWalletAllocation(t,reverse=false){
 function shortWalletFundingValid(fromDate,ids=[]){
   if(!ids.length)return true;
   const dates=walletFundingCheckDates(fromDate);
-  return [...new Set(ids)].filter(Boolean).every(id=>dates.every(d=>Wallets.balanceAt(id,d)>=-0.005));
+  return freshCalculationPass(true,()=>[...new Set(ids)].filter(Boolean).every(id=>dates.every(d=>Wallets.balanceAt(id,d)>=-0.005)));
 }
 
 function openShortTransfer(id="",action="out"){return readView(()=>openShortTransferRead(id,action));}
@@ -12302,6 +12340,8 @@ deleteProject.onclick=()=>{
 function openIncome(){return readView(()=>openIncomeRead());}
 let incomeOpenToken=0;
 function openIncomeRead(){
+  resetShortForm(incomeSheet);
+  if(incomeCalculationFrame){cancelAnimationFrame(incomeCalculationFrame);incomeCalculationFrame=0;incomeCalculationNeedsFull=false;}
   incPlan.innerHTML='<option value="__extra__">单次额外收入</option>'+S.incomePlans.map(p=>`<option value="${p.id}">${esc(p.name)} · ${M(p.amount)}</option>`).join("");
   const next=nextPlannedIncome();
   if(next)incPlan.value=next.id;
@@ -12535,13 +12575,24 @@ function projectSuggestionInputs(){
   );
 }
 function incomeReceivedDate(){return document.getElementById("incReceivedDate")?.value||td();}
+function incomeFormContext(){
+  const plan=S.incomePlans.find(x=>x.id===incPlan.value);
+  const start=incomeReceivedDate(),next=incNextDate.value;
+  const livingEnabled=incDeductLiving.checked,billsEnabled=incDeductBills.checked;
+  const key=JSON.stringify(["income",incPlan.value,next,livingEnabled,billsEnabled,td()]);
+  return shortFormRead(incomeSheet,start,key,()=>{
+    const end=incomeDeductionWindowEnd(plan,next,start);
+    const lp=livingPreviewForIncome(plan,end,livingEnabled,start);
+    const billsList=billsEnabled&&end?dueBillsBetween(start,end):[];
+    const previous=plan&&isRecurringPlan(plan)?openCycleIncomes(start).slice(-1)[0]:null;
+    const previousPocket=previous?N(cyclePocketSnapshot(previous,accounting().effects,start).pocketBalance):0;
+    return {plan,start,end,lp,billsList,previous,previousPocket};
+  });
+}
 function recalcIncome(){return readView(()=>recalcIncomeRead());}
 function recalcIncomeRead(){
-  const p=S.incomePlans.find(x=>x.id===incPlan.value);
+  const {plan:p,end,lp,billsList}=incomeFormContext();
   const recurring=!!(p&&isRecurringPlan(p));
-  const start=incomeReceivedDate();
-  const end=incomeDeductionWindowEnd(p,incNextDate.value,start);
-  const lp=livingPreviewForIncome(p,end,incDeductLiving.checked,start);
   incLivingGuide.textContent=M(lp.amount);
   updateIncomeDeductionLabels("inc");
 
@@ -12563,8 +12614,7 @@ function recalcIncomeRead(){
   }
 
   if(lp.prepaid>0)incLivingMeta.textContent+=" · 已预付 "+M(lp.prepaid)+"，本次核销";
-  const bills=incDeductBills.checked&&end?dueBillsBetween(start,end):[];
-  incBills.textContent=M(sm(bills,x=>x.amount));
+  incBills.textContent=M(sm(billsList,x=>x.amount));
   incBillsMeta.textContent=incDeductBills.checked
     ?(end?"":"暂无下一次周期收入日期")
     :"本次不扣除固定账单";
@@ -12574,12 +12624,9 @@ function recalcIncomeRead(){
 }
 function recalcIncomeSummary(){return readView(()=>recalcIncomeSummaryRead());}
 function recalcIncomeSummaryRead(){
-  const amount=N(incAmount.value),saving=N(incSaving.value),p=S.incomePlans.find(x=>x.id===incPlan.value),next=incNextDate.value;
-  const start=incomeReceivedDate();
-  const end=incomeDeductionWindowEnd(p,next,start);
-  const lp=livingPreviewForIncome(p,end,incDeductLiving.checked,start);
+  const amount=N(incAmount.value),saving=N(incSaving.value);
+  const {plan:p,lp,billsList,previous,previousPocket}=incomeFormContext();
   const living=N(lp.amount);
-  const billsList=incDeductBills.checked&&end?dueBillsBetween(start,end):[];
   const bills=sm(billsList,x=>x.amount);
   const projects=[...document.querySelectorAll(".projectContrib")]
     .map(x=>({projectId:x.dataset.id,amount:N(x.value)}))
@@ -12604,11 +12651,8 @@ function recalcIncomeSummaryRead(){
   sumLivingLabel.textContent=incDeductLiving.checked?"基础生活":"基础生活（本次不扣）";
   sumBillsLabel.textContent=incDeductBills.checked?"固定账单":"固定账单（本次不扣）";
   sumProjects.textContent=M(ps+lps);
-  const recurring=!!(p&&isRecurringPlan(p));
-  const previous=recurring?openCycleIncomes(start).slice(-1)[0]:null;
   const rollover=document.getElementById("incPocketRollover");
   document.getElementById("incPocketRolloverRow").style.display=previous?"":"none";
-  const previousPocket=previous?N(cyclePocketSnapshot(previous,accounting().effects,start).pocketBalance):0;
   document.getElementById("incPreviousPocket").textContent=M(previousPocket);
   const opening=safe+(previous&&rollover.value==="carry"?previousPocket:0);
   sumSafe.textContent=M(opening);
@@ -12624,7 +12668,7 @@ function recalcIncomeSummaryRead(){
   }else{
     incomeWarning.textContent="";
   }
-  saveIncome.disabled=false;
+  saveIncome.disabled=saveIncome.dataset.processing==="1";
   refreshIncomeSavingDestination();
 }
 let incomeCalculationFrame=0,incomeCalculationNeedsFull=false;
@@ -12988,7 +13032,7 @@ function recalcLivingSettlementRead(){
     livingReleaseAmount.style.color="var(--danger)";
   }
 }
-livingActualSpent.addEventListener("input",recalcLivingSettlement);
+// The payment-field input handler already updates the living preview.
 
 saveLivingSettlement.onclick=()=>{
   const info=livingDayInfo(td());
@@ -13157,7 +13201,7 @@ function setupLivingBatchPayment(t){
   if(old)document.getElementById("livingBatchShortAccount").value=old.shortAccountId;
   document.getElementById("livingBatchShortAmount").value=N(t?.batchShortPaid)||"";
   root.onchange=refreshLivingBatchPreview;
-  root.oninput=refreshLivingBatchPreview;
+  root.oninput=()=>framePreview(livingBatchSheet,"batch",refreshLivingBatchPreview);
 }
 function updateLivingBatchPaymentUI(amount){
   const p=batchPaymentDraft(amount);
@@ -13266,6 +13310,7 @@ function linkLivingBatchFromEnd(){
 }
 function openLivingBatch(id=""){return readView(()=>openLivingBatchRead(id));}
 function openLivingBatchRead(id=""){
+  resetShortForm(livingBatchSheet);
   const t=id?S.tx.find(x=>x.id===id&&x.type==="living_batch"):null;
   const coverage=t?livingBatchCoverage(t):{start:td(),end:addDays(td(),6),days:7};
   livingBatchEditId.value=t?.id||"";
@@ -13283,7 +13328,7 @@ function openLivingBatchRead(id=""){
   syncDateDisplays();
   livingBatchSheet.classList.add("show");
 }
-livingBatchAmount.addEventListener("input",refreshLivingBatchPreview);
+livingBatchAmount.addEventListener("input",()=>framePreview(livingBatchSheet,"batch",refreshLivingBatchPreview));
 livingBatchDays.addEventListener("input",linkLivingBatchFromDays);
 livingBatchDays.addEventListener("change",commitLivingBatchDays);
 livingBatchDays.addEventListener("blur",commitLivingBatchDays);
@@ -13359,10 +13404,10 @@ function walletFundingCheckDates(fromDate){
   return [...dates].sort();
 }
 function walletFundingSnapshots(dates){
-  return dates.map(date=>{
+  return freshCalculationPass(true,()=>dates.map(date=>{
     const a=accounting(date);
     return {date,saving:N(a.saving),pocket:N(a.raw.safe),uncovered:N(a.uncovered)};
-  });
+  }));
 }
 function walletFundingRemainsCovered(before,after){
   return before.length===after.length&&before.every((prev,i)=>{
@@ -13798,7 +13843,8 @@ function refreshPocketTransferTargetRead(){
 }
 function openPocketTransfer(){return readView(()=>openPocketTransferRead());}
 function openPocketTransferRead(){
-  const b=bal();
+  resetShortForm(pocketTransferSheet);
+  const b=shortFormRead(pocketTransferSheet,td(),"balance",bal);
   if(b.safe<=0)return msg("当前零花钱余额不足");
   transferPocketAmount.value="";
   transferPocketNow.textContent=M(b.safe);
@@ -13813,7 +13859,7 @@ function openPocketTransferRead(){
 }
 function recalcPocketTransfer(){return readView(()=>recalcPocketTransferRead());}
 function recalcPocketTransferRead(){
-  const b=bal(),amount=Math.max(0,N(transferPocketAmount.value));
+  const b=shortFormRead(pocketTransferSheet,td(),"balance",bal),amount=Math.max(0,N(transferPocketAmount.value));
   const validAmount=Math.min(amount,Math.max(0,b.safe));
   const toProject=activeProjects().length>0&&transferPocketTarget.value==="project";
   const target=pocketTransferTargetInfo(transferPocketSavingAccount.value);
@@ -13822,15 +13868,15 @@ function recalcPocketTransferRead(){
   if(toProject){
     const p=S.projects.find(x=>x.id===transferPocketProject.value);
     transferEffectLabel.textContent="转入后专项可用";
-    transferProjectedSaving.textContent=M((p?projectAvail(p):0)+validAmount);
+    transferProjectedSaving.textContent=M((p?shortFormRead(pocketTransferSheet,td(),"project:"+p.id,()=>projectAvail(p)):0)+validAmount);
     transferProjectedSaving.style.color="var(--accent)";
   }else if(target.kind==="short"){
     transferEffectLabel.textContent="转入后锁定账户余额";
-    transferProjectedSaving.textContent=M(shortAccountBalance(target.id)+validAmount);
+    transferProjectedSaving.textContent=M(shortFormRead(pocketTransferSheet,td(),"short:"+target.id,()=>shortAccountBalance(target.id))+validAmount);
     transferProjectedSaving.style.color="var(--accent)";
   }else{
     const bounds=currentCycleResultBounds();
-    const cycleSaving=N(savingSummaryForRange(bounds.start,bounds.end,true).cashflowGrowth);
+    const cycleSaving=shortFormRead(pocketTransferSheet,td(),"cycle:"+bounds.start+":"+bounds.end,()=>N(savingSummaryForRange(bounds.start,bounds.end,true).cashflowGrowth));
     transferEffectLabel.textContent="本周期预计可存";
     transferProjectedSaving.textContent=M(cycleSaving);
     transferProjectedSaving.style.color=cycleSaving<-.005?"var(--warn)":"var(--accent)";
@@ -14176,7 +14222,7 @@ function refreshExpenseEditFields(t,selectedRef=""){
     const project=S.projects.find(x=>x.id===pid);
     const date=document.getElementById("editExpenseDate").value||t.date||td();
     const amount=Math.max(0,N(document.getElementById("editExpenseAmount").value));
-    const available=projectBalanceBeforeEdit(pid,t.id,date);
+    const available=shortFormRead(editTxSheet,date,"projectBefore:"+pid+":"+t.id,()=>projectBalanceBeforeEdit(pid,t.id,date));
     const meta=document.getElementById("editExpenseBorrowMeta");
     if(meta)meta.textContent=project
       ?`专项可挪用 ${M(available)}；本次 ${M(amount)}${amount>available?"，金额超过可用余额":""}`
@@ -14207,7 +14253,7 @@ function refreshExpenseEditFields(t,selectedRef=""){
     const pid=ref.value;
     const date=document.getElementById("editExpenseDate").value||t.date||td();
     const amount=Math.max(0,N(document.getElementById("editExpenseAmount").value));
-    const before=projectBalanceBeforeEdit(pid,t.id,date);
+    const before=shortFormRead(editTxSheet,date,"projectBefore:"+pid+":"+t.id,()=>projectBalanceBeforeEdit(pid,t.id,date));
     const over=Math.max(0,amount-before);
     overrunRow.style.display=over>0?"":"none";
     document.getElementById("editExpenseOverrunMeta").textContent=over>0
@@ -14231,6 +14277,7 @@ function refreshTransferEditFields(t){
 
 function openTxEdit(id){return readView(()=>openTxEditRead(id));}
 function openTxEditRead(id){
+  resetShortForm(editTxSheet);
   const t=S.tx.find(x=>x.id===id);
   if(t?.type==="short_spend"&&livingPaymentOwner(id))return openTxEditRead(livingPaymentOwner(id).id);
   if(t?.type==="living_batch")return openLivingBatchRead(id);
@@ -14682,8 +14729,7 @@ function openTxEditRead(id){
   Wallets.injectEditor(t);
   if(t.type==="living_settlement")livingPayFieldSetup("editLiving",t,t.coveredDate||t.date,"editLivingActual","wallet_edit");
   // The same clipped native-picker layer as the other iOS forms.
-  enhanceDateInputs();
-  syncDateDisplays();
+  enhanceDateInputs(editTxSheet);
   editTxSheet.classList.add("show");
 }
 
@@ -15108,6 +15154,7 @@ saveTxEdit.onclick=()=>{
 /* Spend */
 function openSpend(){return readView(()=>openSpendRead());}
 function openSpendRead(){
+  resetShortForm(spendSheet);
   if(window.AA)AA.restoreSpendingForm();
   plannedExpensePayment=null;
   spendBucket.value="safe";
@@ -15131,10 +15178,11 @@ function refreshProjectOverrunUIRead(){
     if(walletField)walletField.style.display=accountId?"none":"";
     projectOverrunRow.style.display="none";
     if(accountId){
-      const available=Math.max(0,shortAccountBalance(accountId,spendDate.value||td()));
+      const date=spendDate.value||td();
+      const available=shortFormRead(spendSheet,date,"short:"+accountId,()=>Math.max(0,shortAccountBalance(accountId,date)));
       spendHint.textContent=`账户可用 ${M(available)}`+(N(spendAmount.value)>available+0.005?" · 余额不足":"");
     }else if(plannedExpensePayment?.kind!=="personal"){
-      spendHint.textContent=`当前储蓄余额 ${M(bal().saving)}`;
+      spendHint.textContent=`当前储蓄余额 ${M(shortFormRead(spendSheet,td(),"balance",bal).saving)}`;
     }
     return;
   }
@@ -15142,7 +15190,7 @@ function refreshProjectOverrunUIRead(){
     projectOverrunRow.style.display="none";
     const p=S.projects.find(x=>x.id===spendBorrowProject.value);
     if(!p){spendHint.textContent="请先选择有可用余额的专项";return;}
-    const available=Math.max(0,projectAvail(p));
+    const available=shortFormRead(spendSheet,td(),"project:"+p.id,()=>Math.max(0,projectAvail(p)));
     const amount=Math.max(0,N(spendAmount.value));
     spendHint.textContent=amount>available
       ?`${p.name} 可挪用 ${M(available)}，不足以支付本次 ${M(amount)}。`
@@ -15161,7 +15209,7 @@ function refreshProjectOverrunUIRead(){
     return;
   }
 
-  const available=Math.max(0,projectAvail(p));
+  const available=shortFormRead(spendSheet,td(),"project:"+p.id,()=>Math.max(0,projectAvail(p)));
   const amount=Math.max(0,N(spendAmount.value));
   const over=Math.max(0,amount-available);
 
@@ -15181,7 +15229,7 @@ function selectedSpendShortAccount(){
 }
 function refreshSpendRefs(){return readView(()=>refreshSpendRefsRead());}
 function refreshSpendRefsRead(){
-  const t=spendBucket.value,b=t==="project"?null:bal();
+  const t=spendBucket.value,b=t==="project"?null:shortFormRead(spendSheet,td(),"balance",bal);
   projectOverrunRow.style.display="none";
   spendPaymentModeRow.style.display=t==="safe"?"block":"none";
   const borrow=t==="safe"&&spendPaymentMode.value==="borrow";
@@ -15212,7 +15260,7 @@ function refreshSpendRefsRead(){
   }
 
   const spendDay=spendDate.value||td();
-  const dayLiving=dailyLivingAvailableForNewExpense(spendDay);
+  const dayLiving=t==="safe"?shortFormRead(spendSheet,spendDay,"dailyLiving",()=>dailyLivingAvailableForNewExpense(spendDay)):0;
 
   const linkedLightPlan=plannedExpensePayment?.kind==="personal"
     ?(S.plannedExpenses||[]).find(x=>x.id===plannedExpensePayment.plannedId)
@@ -15692,7 +15740,7 @@ document.getElementById("refreshSafeSpend").onclick=async()=>{
   url.searchParams.set("refresh",String(Date.now()));
   location.replace(url.href);
 };
-function enhanceDateInputs(){
+function enhanceDateInputs(root=document){
   const ua=navigator.userAgent||"";
   const isIOS=/iPhone|iPad|iPod/i.test(ua);
 
@@ -15700,14 +15748,13 @@ function enhanceDateInputs(){
   // the visible date text. Android keeps the real native date control visible
   // so tapping/filling/selecting a date remains fully reliable.
   if(!isIOS){
-    document.querySelectorAll('input[type="date"]').forEach(input=>{
+    root.querySelectorAll('input[type="date"]:not([data-date-enhanced])').forEach(input=>{
       input.dataset.dateEnhanced="native";
     });
     return;
   }
 
-  document.querySelectorAll('input[type="date"]').forEach(input=>{
-    if(input.dataset.dateEnhanced==="1")return;
+  root.querySelectorAll('input[type="date"]:not([data-date-enhanced="1"])').forEach(input=>{
     input.dataset.dateEnhanced="1";
 
     const parent=input.parentNode;
@@ -15724,7 +15771,7 @@ function enhanceDateInputs(){
     input.addEventListener("input",sync);
     input.addEventListener("change",sync);
   });
-  syncDateDisplays();
+  syncDateDisplays(root);
 }
 
 // Only date-containing active forms need syncing after a click. Form focus
@@ -15819,6 +15866,9 @@ if(currentBillRepairChanged)save();
 // Per-pass caches are also used in interactive forms; never persist them
 // across clicks, saves or data replacements.
 livingRateSchedule=startupMemo(livingRateSchedule);
+effectiveExpenseCycleIncomeId=startupMemo(effectiveExpenseCycleIncomeId,true);
+cycleIncomeIdForDate=startupMemo(cycleIncomeIdForDate);
+selectableIncomeCyclePlans=startupMemo(selectableIncomeCyclePlans,true);
 livingRateForDate=startupMemo(livingRateForDate);
 livingReservationMap=startupMemo(livingReservationMap);
 livingReservationDateMap=startupMemo(livingReservationDateMap);
@@ -15857,10 +15907,10 @@ save();
 // All extensions register their hooks before the first full render.
 activateMainTab("now");
 </script>
-<script src="./credit.js?v=10-154"></script>
-<script src="./project-transfer.js?v=10-154"></script>
+<script src="./credit.js?v=10-191"></script>
+<script src="./project-transfer.js?v=10-191"></script>
 <script src="./project-wallet.js?v=10-154"></script>
-<script src="./project-savings.js?v=10-163"></script>
+<script src="./project-savings.js?v=10-191"></script>
 <script src="./aa.js"></script>
 <script>
 // Keep the brand visible briefly while the actual ledger starts immediately.
