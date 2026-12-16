@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-189";
+  const build="10-190";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -3733,7 +3733,7 @@ details[open]>summary .savingsFoldChevron::before,
 </div></div>
 <div class="toast" id="toast"></div>
 
-<script src="./wallet-accounts.js?v=10-189"></script>
+<script src="./wallet-accounts.js?v=10-190"></script>
 <script>
 const KEY="safespend_cashflow_v73";
 const OLD_KEYS=["safespend_cashflow_v72","safespend_cashflow_v71","safespend_cashflow_v70","safespend_cashflow_v69","safespend_cashflow_v68","safespend_cashflow_v67","safespend_cashflow_v66","safespend_cashflow_v65","safespend_cashflow_v64","safespend_cashflow_v63","safespend_cashflow_v62","safespend_cashflow_v61","safespend_cashflow_v60","safespend_cashflow_v59","safespend_cashflow_v58","safespend_cashflow_v57","safespend_cashflow_v56","safespend_cashflow_v55","safespend_cashflow_v54","safespend_cashflow_v53","safespend_cashflow_v52","safespend_cashflow_v51","safespend_cashflow_v50","safespend_cashflow_v49","safespend_cashflow_v48","safespend_cashflow_v47","safespend_cashflow_v46","safespend_cashflow_v45","safespend_cashflow_v44","safespend_cashflow_v43","safespend_cashflow_v42","safespend_cashflow_v41","safespend_cashflow_v40","safespend_cashflow_v39","safespend_cashflow_v38","safespend_cashflow_v37","safespend_cashflow_v36","safespend_cashflow_v35","safespend_cashflow_v34","safespend_cashflow_v33","safespend_cashflow_v32","safespend_cashflow_v31","safespend_cashflow_v30","safespend_cashflow_v29","safespend_cashflow_v28","safespend_cashflow_v27","safespend_cashflow_v26","safespend_cashflow_v25","safespend_cashflow_v24","safespend_cashflow_v23","safespend_cashflow_v22","safespend_cashflow_v21","safespend_cashflow_v20","safespend_cashflow_v19","safespend_cashflow_v18","safespend_cashflow_v17","safespend_cashflow_v16","safespend_cashflow_v15","safespend_cashflow_v14","safespend_cashflow_v13","safespend_cashflow_v12","safespend_cashflow_v11","safespend_cashflow_v10","safespend_cashflow_v9","safespend_cashflow_v8","safespend_cashflow_v7","safespend_cashflow_v6","safespend_cashflow_v5","safespend_cashflow_v4","safespend_cashflow_v3","laiya_cashflow_pwa_v2"];
@@ -5901,25 +5901,28 @@ function syncLivingSettlementTotals(){
 function autoSettlePastLivingDays(){
   const map=livingReservationMap();
   const existing=new Set(S.tx.filter(t=>t.type==="living_settlement").map(t=>t.coveredDate||t.date||""));
-  const today=td();
-  let created=0,stamp=Date.now();
-  const dailyCover=dailyExpenseLivingCoverMap();
+  const today=td(),pending=[];
   Object.entries(map).forEach(([incomeId,info])=>{
     (info.days||[]).forEach(date=>{
       const allowance=livingRateForDate(date);
-      if(!date||date>=today||existing.has(date)||allowance<=0)return;
-      const batch=livingBatchShareForDate(date);
-      const afterBatch=Math.max(0,allowance-batch);
-      const dailyDraw=Math.min(afterBatch,Math.max(0,N(dailyCover.byDate[date])));
-      const manual=Math.max(0,afterBatch-dailyDraw);
-      S.tx.push({id:"lsauto"+(stamp++),date,type:"living_settlement",coveredDate:date,
-        sourceIncomeId:incomeId,allowance,manualActualSpent:manual,actualSpent:manual+batch,
-        autoSettled:true,autoSettledAt:Date.now()});
-      existing.add(date);created++;
+      if(date&&date<today&&!existing.has(date)&&allowance>0)pending.push({incomeId,date,allowance});
     });
   });
-  if(created>0)invalidateCalculationScope();
-  return created;
+  if(!pending.length)return 0;
+  const dailyCover=dailyExpenseLivingCoverMap();
+  let stamp=Date.now();
+  pending.forEach(({incomeId,date,allowance})=>{
+    const batch=livingBatchShareForDate(date);
+    const afterBatch=Math.max(0,allowance-batch);
+    const dailyDraw=Math.min(afterBatch,Math.max(0,N(dailyCover.byDate[date])));
+    const manual=Math.max(0,afterBatch-dailyDraw);
+    S.tx.push({id:"lsauto"+(stamp++),date,type:"living_settlement",coveredDate:date,
+      sourceIncomeId:incomeId,allowance,manualActualSpent:manual,actualSpent:manual+batch,
+      autoSettled:true,autoSettledAt:Date.now()});
+    existing.add(date);
+  });
+  invalidateCalculationScope();
+  return pending.length;
 }
 // Display signed daily usage separately from spendable allowance and posted cash.
 function livingDisplayDifference(date=td()){
@@ -12310,6 +12313,8 @@ function openIncomeRead(){
   projectSuggest.innerHTML='<div class="note">正在准备本次收入分配建议…</div>';
   incomeSheet.classList.add("show");
   const token=++incomeOpenToken;
+  incomeSaveToken++;
+  saveIncome.dataset.processing="";
   incPlan.disabled=true;
   saveIncome.disabled=true;
   saveIncome.textContent="正在计算…";
@@ -12670,31 +12675,47 @@ markIncomePending.onclick=()=>{
   requestAnimationFrame(()=>requestAnimationFrame(()=>render()));
 };
 
+let incomeSaveToken=0;
+function resetIncomeSaveButton(message){
+  saveIncome.dataset.processing="";
+  saveIncome.disabled=false;
+  saveIncome.textContent="确认到账并分配";
+  incPlan.disabled=false;
+  return message?msg(message):undefined;
+}
 saveIncome.onclick=()=>{
   if(saveIncome.dataset.processing==="1")return;
+  const token=++incomeSaveToken;
+  saveIncome.dataset.processing="1";
+  saveIncome.disabled=true;
+  saveIncome.textContent="正在核算…";
+  incPlan.disabled=true;
+  requestAnimationFrame(()=>requestAnimationFrame(()=>saveIncomeNow(token)));
+};
+function saveIncomeNow(token){
+  if(token!==incomeSaveToken||!incomeSheet.classList.contains("show"))return;
   const amount=N(incAmount.value),saving=N(incSaving.value),selectedPlan=incPlan.value;
   const isExtra=selectedPlan==="__extra__";
   const planId=isExtra?"":selectedPlan;
   const incomeNote=isExtra?incIncomeNote.value.trim():"";
-  if(amount<=0)return msg("请输入到账金额");
+  if(amount<=0)return resetIncomeSaveButton("请输入到账金额");
   if(!incomeSavingSelectionValid(saving,incSavingDestination.value))
-    return msg("请选择有效的优先储蓄账户");
+    return resetIncomeSaveButton("请选择有效的优先储蓄账户");
   if(saving>.005&&!Wallets.account(wallet_income.value))
-    return msg("请先选择实际到账渠道，以记录储蓄存放位置");
+    return resetIncomeSaveButton("请先选择实际到账渠道，以记录储蓄存放位置");
 
   const plan=S.incomePlans.find(x=>x.id===planId);
   const recurring=!!(plan&&isRecurringPlan(plan));
   const next=recurring?incNextDate.value:"";
   const start=incomeReceivedDate();
-  if(start>td())return msg("到账日期不能晚于今天");
-  if(recurring&&(!next||next<=start))return msg("下一次周期收入日期需要晚于实际到账日期");
+  if(start>td())return resetIncomeSaveButton("到账日期不能晚于今天");
+  if(recurring&&(!next||next<=start))return resetIncomeSaveButton("下一次周期收入日期需要晚于实际到账日期");
   const end=incomeDeductionWindowEnd(plan,next,start);
   const lp=livingPreviewForIncome(plan,end,incDeductLiving.checked,start);
   const living=N(lp.amount);
   const billsList=incDeductBills.checked&&end?dueBillsBetween(start,end):[];
   const bills=sm(billsList,x=>x.amount);
   const billItems=billsList.map(x=>({billId:x.id,dueDate:x.dueDate,amount:N(x.amount)}));
-
   const projects=[...document.querySelectorAll(".projectContrib")]
     .map(x=>({projectId:x.dataset.id,amount:N(x.value),...projectIncomeHoldingRead("project",x.dataset.id)}))
     .filter(x=>x.amount>0);
@@ -12707,67 +12728,47 @@ saveIncome.onclick=()=>{
   const ps=sm([...projects,...repayments],x=>x.amount);
   const lps=sm(lightPlans,x=>x.amount);
   const safe=amount-saving-living-bills-ps-lps;
-
   if(repayments.some(x=>x.amount>projectRepayPending(x.projectId)+0.005))
-    return msg("专项补回金额超过待补回余额");
-  if(safe<-0.005)return msg("本次收入分配超过实际到账金额，请减少预留或补回金额");
+    return resetIncomeSaveButton("专项补回金额超过待补回余额");
+  if(safe<-0.005)return resetIncomeSaveButton("本次收入分配超过实际到账金额，请减少预留或补回金额");
   if([...projects,...repayments,...lightPlans].some(x=>!S.variableSavingsAccounts?.some(a=>a.id===x.holdingVariableAccountId)))
-    return msg("请在储蓄页的可变动账户中选择实际存放账户");
+    return resetIncomeSaveButton("请在储蓄页的可变动账户中选择实际存放账户");
   if([...projects,...repayments,...lightPlans].some(x=>x.holdingAccountId&&!Wallets.account(x.holdingAccountId)))
-    return msg("所选可变动账户的实际支付渠道已失效");
+    return resetIncomeSaveButton("所选可变动账户的实际支付渠道已失效");
   if([...projects,...repayments,...lightPlans].length&&!Wallets.account(wallet_income.value))
-    return msg("请先选择这笔收入的实际到账渠道");
+    return resetIncomeSaveButton("请先选择这笔收入的实际到账渠道");
 
   const planNextDateBefore=plan?.nextDate||"";
   const planFreqAtRecord=plan?.freq||"none";
   const currentCycleIncomeId=!recurring?cycleIncomeIdForDate(start):"";
-
   const pending=recurring?pendingIncomeForPlan(planId,planNextDateBefore):null;
   const tx={
-    id:pending?.id||("i"+Date.now()),
-    date:start,
-    type:"income",
-    planId,
+    id:pending?.id||("i"+Date.now()),date:start,type:"income",planId,
     planNameAtRecord:plan?.name||"",
     incomeKind:isExtra?"extra":(recurring?"recurring":"planned_extra"),
-    incomeNote,
-    amount,
-    walletAccountId:Wallets.selected("income"),
-    nextIncomeDate:next,
-    deductionWindowEnd:recurring?next:end,
-    deductLiving:!!incDeductLiving.checked,
-    deductBills:!!incDeductBills.checked,
-    planNextDateBefore,
-    planFreqAtRecord,
-    cycleIncomeId:currentCycleIncomeId,
+    incomeNote,amount,walletAccountId:Wallets.selected("income"),
+    nextIncomeDate:next,deductionWindowEnd:recurring?next:end,
+    deductLiving:!!incDeductLiving.checked,deductBills:!!incDeductBills.checked,
+    planNextDateBefore,planFreqAtRecord,cycleIncomeId:currentCycleIncomeId,
     ...(recurring?{pocketRollover:document.getElementById("incPocketRollover").value==="carry"?"carry":"reset"}:{}),
     livingCoverageStart:incDeductLiving.checked&&!lp.missingWindow?lp.start:"",
     livingCoverageEnd:incDeductLiving.checked&&!lp.missingWindow?lp.end:"",
     livingRateAtRecord:recurring?livingRateForDate(start):0,
     scheduledDate:pending?.scheduledDate||planNextDateBefore,
-    wasPending:!!pending,
-    pendingRecordedDate:pending?.pendingRecordedDate||pending?.date||"",
+    wasPending:!!pending,pendingRecordedDate:pending?.pendingRecordedDate||pending?.date||"",
     alloc:{saving,...incomeSavingSelectionAlloc(incSavingDestination.value,saving),
       living,bills,billItems,projects:[...projects,...repayments],lightPlans,safe}
   };
 
-  saveIncome.dataset.processing="1";
-  saveIncome.disabled=true;
-  saveIncome.textContent="正在保存…";
   const priorIncomeTx=S.tx;
   const priorCycleRows=cycleIncomeRows().map(x=>({...x}));
   if(pending){
     const idx=S.tx.findIndex(x=>x.id===pending.id);
     if(idx>=0)S.tx=[...S.tx.slice(0,idx),tx,...S.tx.slice(idx+1)];
-  }else{
-    S.tx=[...S.tx,tx];
-  }
+  }else S.tx=[...S.tx,tx];
   if(!projectIncomeHoldingSync(tx)){
     S.tx=priorIncomeTx;
-    saveIncome.dataset.processing="";
-    saveIncome.disabled=false;
-    saveIncome.textContent="确认到账并分配";
-    return msg("专项存放转账导致支付渠道余额不足，请核对账户和金额");
+    return resetIncomeSaveButton("专项存放转账导致支付渠道余额不足，请核对账户和金额");
   }
   if(plan){
     if(plan.freq==="none")plan.nextDate="";
@@ -12787,12 +12788,10 @@ saveIncome.onclick=()=>{
     ?"已把暂未到账记录更新为实际到账"
     :(safe<=0?"已记录；零花钱为 0 或负数，已标红":"收入已分配"));
   requestAnimationFrame(()=>requestAnimationFrame(()=>{
-    render();
-    saveIncome.dataset.processing="";
-    saveIncome.disabled=false;
-    saveIncome.textContent="确认到账并分配";
+    try{render();}
+    finally{if(token===incomeSaveToken)resetIncomeSaveButton();}
   }));
-};
+}
 
 
 
