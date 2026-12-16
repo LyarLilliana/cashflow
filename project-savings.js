@@ -158,14 +158,14 @@ function snapshot(asOf=td()){
 }
 // The wallet ledger uses this same dated snapshot for balances, calibration,
 // selectors and validation. Archived accounts do not contribute to current funds.
-window.projectSavingsReservedByWallet=function(asOf=td()){
+window.projectSavingsReservedByWallet=startupMemo(function(asOf=td()){
   const totals=snapshot(asOf||td()).totals,byWallet={};
   accounts().filter(a=>!a.archived||(a.archivedAt&&asOf<a.archivedAt)).forEach(a=>{
     if(!a.walletAccountId||!Wallets.account(a.walletAccountId))return;
     byWallet[a.walletAccountId]=R((byWallet[a.walletAccountId]||0)+R(totals[a.id]));
   });
   return byWallet;
-};
+},true);
 function historyFor(a){
   const rows=[];
   for(const t of S.tx||[]){
