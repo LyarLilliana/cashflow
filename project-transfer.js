@@ -274,16 +274,17 @@ projectFinanceDetailHtml=function(p,a){
     .replace('</div><!--project-transfer-anchor-never-->',"") // keep original markup untouched
     .replace(/(<\/div>)$/,transferLedger+"$1");
 };
-const baseRender=render;
-render=function(){
-  baseRender();
+const baseRenderPlan=renderPlan;
+renderPlan=function(){
+  baseRenderPlan();
   if(typeof projectList==="undefined")return;
   const rows=[...projectList.querySelectorAll(":scope > .item")];
   activeProjects().forEach((p,i)=>{
     if(!rows[i])return;
     const side=rows[i].querySelector(".row > div:last-child");
-    if(!side)return;
+    if(!side||side.querySelector("[data-project-transfer-action]"))return;
     const button=document.createElement("button");
+    button.dataset.projectTransferAction="1";
     button.className="ghost";
     button.type="button";
     button.textContent="调拨";
