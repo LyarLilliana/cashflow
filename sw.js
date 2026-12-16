@@ -1,7 +1,7 @@
-const BUILD = "10-194";
-const CACHE = "safespend-v10-194-living-budget-source";
+const BUILD = "10-195";
+const CACHE = "safespend-v10-195-spend-save-performance";
 const ASSETS = [
-  "./credit.js?v=10-192",
+  "./credit.js?v=10-195",
   "./project-transfer.js?v=10-191",
   "./project-wallet.js?v=10-154",
   "./project-savings.js?v=10-191",
