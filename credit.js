@@ -287,7 +287,10 @@ refreshSpendRefs=function(){oldRefreshSpend();creditSpendUI()};
 el("creditPayment").onchange=()=>{el("creditSpendDue").value="";creditSpendUI()};
 el("creditSpendAccount").onchange=chooseAccount;
 spendDate.addEventListener("change",()=>{if(el("creditPayment").value==="credit")chooseAccount()});
-// refreshSpendRefs already updates credit fields for both of these changes.
+// Existing listeners hold the original function reference, so these two
+// hooks are still needed when changing category or payment mode.
+spendBucket.addEventListener("change",()=>setTimeout(creditSpendUI,0));
+spendPaymentMode.addEventListener("change",()=>setTimeout(creditSpendUI,0));
 const oldSaveSpend=saveSpend.onclick;
 saveSpend.onclick=e=>{
  if(el("creditSpendSection").style.display==="none"||el("creditPayment").value!=="credit")return oldSaveSpend(e);
