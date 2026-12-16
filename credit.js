@@ -287,8 +287,7 @@ refreshSpendRefs=function(){oldRefreshSpend();creditSpendUI()};
 el("creditPayment").onchange=()=>{el("creditSpendDue").value="";creditSpendUI()};
 el("creditSpendAccount").onchange=chooseAccount;
 spendDate.addEventListener("change",()=>{if(el("creditPayment").value==="credit")chooseAccount()});
-spendBucket.addEventListener("change",()=>setTimeout(creditSpendUI,0));
-spendPaymentMode.addEventListener("change",()=>setTimeout(creditSpendUI,0));
+// refreshSpendRefs already updates credit fields for both of these changes.
 const oldSaveSpend=saveSpend.onclick;
 saveSpend.onclick=e=>{
  if(el("creditSpendSection").style.display==="none"||el("creditPayment").value!=="credit")return oldSaveSpend(e);
@@ -359,7 +358,7 @@ function renderCredit(){
  creditSpendUI();
 }
 const oldRender=render;
-render=function(){oldRender();renderCredit()};
+render=function(){return readView(()=>{oldRender();renderCredit();});};
 const oldTxHtml=txHtml;
 txHtml=function(t,del=false,edit=false){
  if(["credit_opening","credit_loan","credit_fund","credit_repayment"].includes(t.type)){
