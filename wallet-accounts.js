@@ -122,7 +122,8 @@ function selected(key){
   }
   return "";
 }
-function refreshSelectors(){
+function refreshSelectors(){return typeof readView==="function"?readView(refreshSelectorsRead):refreshSelectorsRead();}
+function refreshSelectorsRead(){
   // All payment selectors show the same account list and same dated balance.
   // Generate it once per refresh and keep the native controls in place when
   // the choices have not changed.
@@ -356,8 +357,11 @@ function deleteAccount(){
 function refreshTransferFunding(){return typeof readView==="function"?readView(()=>refreshTransferFundingRead()):refreshTransferFundingRead();}
 function refreshTransferFundingRead(){
   const from=$("wallet_from").value;
-  const saving=typeof ordinaryWalletDistribution==="function"
-    ?Math.max(0,round(ordinaryWalletDistribution().allocation[from])):0;
+  const snapshot=shortFormRead($("walletTransferSheet"),td(),"funding:"+from,()=>({
+    saving:typeof ordinaryWalletDistribution==="function"?Math.max(0,round(ordinaryWalletDistribution().allocation[from])):0,
+    balance:window.Wallets.balance(from)
+  }));
+  const saving=snapshot.saving;
   const kind=$("wallet_transferFunding").value;
   const amount=round(Number($("wallet_transferAmount").value));
   $("wallet_transferOrdinaryRow").style.display=kind==="mixed"?"":"none";
@@ -368,10 +372,11 @@ function refreshTransferFundingRead(){
     if(round(Number(input.value))>max+0.005)input.value=max.toFixed(2);
   }
   $("wallet_transferFundingHint").textContent=
-    "该渠道余额 "+money(balance(from))+"，其中普通储蓄 "+money(saving);
+    "该渠道余额 "+money(snapshot.balance)+"，其中普通储蓄 "+money(saving);
 }
 function openTransfer(){return typeof readView==="function"?readView(()=>openTransferRead()):openTransferRead();}
 function openTransferRead(){
+  resetShortForm($("walletTransferSheet"));
   refreshSelectors();
   $("wallet_from").value=accounts()[0]?.id||"";
   $("wallet_to").value=accounts()[1]?.id||"";
@@ -383,7 +388,7 @@ function openTransferRead(){
   $("wallet_transferNote").value="";
   refreshTransferFunding();
   $("walletTransferSheet").classList.add("show");
-  if(typeof syncDateDisplays==="function")syncDateDisplays();
+  if(typeof syncDateDisplays==="function")syncDateDisplays($("walletTransferSheet"));
 }
 function saveTransfer(){
   const from=$("wallet_from").value,to=$("wallet_to").value,date=$("wallet_transferDate").value||td();
