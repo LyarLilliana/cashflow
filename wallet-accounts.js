@@ -163,7 +163,9 @@ function mount(){
     '.walletNowCell{min-width:0;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card,#fff)}',
     '.walletNowCell .meta{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
     '.walletNowCell strong{display:block;margin-top:4px;font-size:15px;font-weight:750;font-variant-numeric:tabular-nums}',
-    '.walletNowCell .walletNowSaving{margin-top:5px;font-size:10px;font-weight:650;line-height:1.35;color:var(--muted);font-variant-numeric:tabular-nums}',
+    '.walletNowCell .walletNowSaving{margin-top:5px;font-size:10px;font-weight:650;line-height:1.35;color:var(--muted);font-variant-numeric:tabular-nums;cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:pan-y}',
+    '.walletNowSaving:focus-visible{outline:1px solid var(--accent);outline-offset:3px;border-radius:3px}',
+    '.walletReleaseAmount{display:flex;gap:8px;align-items:center}.walletReleaseAmount input{flex:1;min-width:0}.walletReleaseAmount button{flex:none;white-space:nowrap}',
     '.walletNowSection .sectionHeader{display:flex;align-items:center;justify-content:space-between;gap:9px}',
     '.walletNowSection .sectionHeader .sectionTitle{min-width:0}',
     '.walletNowSection .walletNowHeaderActions{display:flex;align-items:center;gap:6px;flex-shrink:0}',
@@ -214,6 +216,11 @@ function mount(){
     '<div><label>备注</label><input id="wallet_transferNote" placeholder="例如 微信转支付宝"></div>',
     '</div>',
     '<div class="actions"><button class="ghost" type="button" id="wallet_transferCancel">取消</button><button class="primary" type="button" id="wallet_transferSave">确认转账</button></div></div></div>',
+    '<div class="sheet" id="walletReleaseSheet"><div class="sheetCard"><div class="sheetTitle">普通储蓄转入零花钱</div>'+
+    '<div class="formGrid one"><div class="meta" id="wallet_releaseChannel"></div>'+
+    '<div><label for="wallet_releaseAmount">转入金额</label><div class="walletReleaseAmount"><input id="wallet_releaseAmount" type="number" inputmode="decimal" step="0.01" min="0.01"><button class="ghost" type="button" id="wallet_releaseAll">全部</button></div></div>'+
+    '<div class="meta" id="wallet_releasePreview" aria-live="polite"></div></div>'+
+    '<div class="actions"><button class="ghost" type="button" id="wallet_releaseCancel">取消</button><button class="primary" type="button" id="wallet_releaseSave">确认转入</button></div></div></div>',
     '<div class="sheet" id="walletAccountSheet"><div class="sheetCard"><div class="sheetTitle" id="walletAccountTitle">支付渠道</div>',
     '<input id="wallet_accountId" type="hidden"><div class="formGrid one">',
     '<div><label>渠道名称</label><input id="wallet_accountName" maxlength="36" placeholder="例如 招商银行储蓄卡"></div>',
@@ -231,6 +238,7 @@ function mount(){
   $("walletAddBtn").onclick=()=>openAccount("");
   $("walletTransferBtn").onclick=openTransfer;
   initWalletNowFold();
+  initWalletRelease();
   $("wallet_accountCancel").onclick=()=>closeSheet("walletAccountSheet");
   $("wallet_transferCancel").onclick=()=>closeSheet("walletTransferSheet");
   $("wallet_billCancel").onclick=()=>closeSheet("walletBillSheet");
@@ -298,7 +306,7 @@ function render(){
   $("walletNowList").innerHTML=availableList.length?availableList.map(a=>{
     const ordinaryCents=Math.max(0,Math.round((Number(ordinaryShares[a.id])||0)*100));
     const ordinaryNote=ordinaryCents>0
-      ?'<div class="walletNowSaving">其中普通储蓄 '+money(ordinaryCents/100)+'</div>':"";
+      ?'<div class="walletNowSaving" data-release-wallet="'+clean(a.id)+'" role="button" tabindex="0" aria-label="长按将'+clean(a.name)+'普通储蓄转入零花钱">其中普通储蓄 '+money(ordinaryCents/100)+'</div>':"";
     return '<div class="walletNowCell"><div class="meta">'+clean(a.name)+'</div>'+
       '<strong class="'+(a.available<0?"walletNegative":"")+'">'+money(a.available)+'</strong>'+
       ordinaryNote+'</div>';
@@ -311,6 +319,60 @@ function render(){
     '<span class="walletAccountArrow">›</span></div></div>'
   ).join("");
   refreshSelectors();
+}
+let releaseWalletId="",releaseMax=0,releasePocket=0;
+function releasePreview(){
+  const input=$("wallet_releaseAmount"),raw=Number(input.value);
+  const value=round(raw),valid=input.value.trim()!==""&&Number.isFinite(raw)&&value>0&&value<=releaseMax;
+  $("wallet_releaseSave").disabled=!valid;
+  $("wallet_releasePreview").textContent=valid
+    ?"普通储蓄剩余 "+money(releaseMax-value)+" · 零花钱 "+money(releasePocket)+" → "+money(releasePocket+value)
+    :"请输入不超过 "+money(releaseMax)+" 的金额";
+}
+function openWalletRelease(id){
+  const get=()=>({max:Math.max(0,round(window.ordinaryWalletShares?.()[id])),pocket:bal().safe});
+  const snapshot=typeof readView==="function"?readView(get):get();
+  if(!account(id)||snapshot.max<=0)return msg("该渠道没有可转入的普通储蓄");
+  releaseWalletId=id;releaseMax=snapshot.max;releasePocket=snapshot.pocket;
+  $("wallet_releaseChannel").textContent=name(id)+" · 可转入 "+money(releaseMax);
+  $("wallet_releaseAmount").max=releaseMax.toFixed(2);
+  $("wallet_releaseAmount").value=releaseMax.toFixed(2);
+  releasePreview();
+  $("walletReleaseSheet").classList.add("show");
+}
+function initWalletRelease(){
+  const list=$("walletNowList");
+  let timer=null,x=0,y=0,pointer=null;
+  const cancel=()=>{if(timer!==null)clearTimeout(timer);timer=null;pointer=null;};
+  list.addEventListener("pointerdown",e=>{
+    if(e.isPrimary===false||(e.pointerType==="mouse"&&e.button!==0))return;
+    const target=e.target.closest("[data-release-wallet]");
+    if(!target)return;
+    cancel();x=e.clientX;y=e.clientY;pointer=e.pointerId;
+    timer=setTimeout(()=>{
+      cancel();if(target.isConnected)openWalletRelease(target.dataset.releaseWallet);
+    },520);
+  });
+  list.addEventListener("pointermove",e=>{
+    if(e.pointerId===pointer&&(Math.abs(e.clientX-x)>9||Math.abs(e.clientY-y)>9))cancel();
+  });
+  ["pointerup","pointercancel","pointerleave"].forEach(type=>list.addEventListener(type,cancel));
+  list.addEventListener("contextmenu",e=>{if(e.target.closest("[data-release-wallet]"))e.preventDefault();});
+  list.addEventListener("keydown",e=>{
+    const target=e.target.closest("[data-release-wallet]");
+    if(target&&(e.key==="Enter"||e.key===" ")){e.preventDefault();openWalletRelease(target.dataset.releaseWallet);}
+  });
+  $("wallet_releaseAmount").addEventListener("input",releasePreview);
+  $("wallet_releaseAll").onclick=()=>{$("wallet_releaseAmount").value=releaseMax.toFixed(2);releasePreview();};
+  $("wallet_releaseCancel").onclick=()=>closeSheet("walletReleaseSheet");
+  $("wallet_releaseSave").onclick=()=>{
+    const input=$("wallet_releaseAmount"),value=Number(input.value);
+    if(!input.value.trim()||!Number.isFinite(value)||round(value)<=0||round(value)>releaseMax)return;
+    $("wallet_releaseSave").disabled=true;
+    if(window.releaseOrdinaryWalletToPocket?.(releaseWalletId,value)){
+      closeSheet("walletReleaseSheet");renderAll();msg("已转入零花钱 "+money(value));
+    }else releasePreview();
+  };
 }
 function openAccount(id){return typeof readView==="function"?readView(()=>openAccountRead(id)):openAccountRead(id);}
 function openAccountRead(id){
