@@ -314,7 +314,7 @@ function record(){
     const matchingWallets=wallets().filter(w=>String(w.name||"").trim()===name);
     S.variableSavingsAccounts.push({id:newId("va_"),name,walletAccountId:matchingWallets.length===1?matchingWallets[0].id:"",
       createdAt:td(),projectId:""});
-    save();closeSheet("projectSavingsSheet");render();return msg("可变动账户已添加");
+    save();closeSheet("projectSavingsSheet");scheduleRender();return msg("可变动账户已添加");
   }
   if(!a)return msg("账户已更新，请重新打开");
   if(mode==="edit"){
@@ -322,7 +322,7 @@ function record(){
     if(!name)return msg("请输入账户名称");
     // Renaming must never move funds or rewrite the historical wallet link.
     a.name=name;
-    save();closeSheet("projectSavingsSheet");render();return msg("可变动账户已更新");
+    save();closeSheet("projectSavingsSheet");scheduleRender();return msg("可变动账户已更新");
   }
   if(amount<=0)return msg("请输入有效金额");
   const pid=$("projectSavingProject").value;
@@ -419,7 +419,7 @@ function record(){
     const reserved=reserveOrdinaryWalletShare(toWallet,amount);
     if(reserved.amount+0.005<amount){revert();return msg("普通储蓄账户分配校验失败");}
   }
-  save();closeSheet("projectSavingsSheet");render();msg("可变动账户和实际支付渠道已同步更新");
+  save();closeSheet("projectSavingsSheet");scheduleRender();msg("可变动账户和实际支付渠道已同步更新");
 }
 const prev=renderSavings;
 renderSavings=function(){prev();refresh();};
