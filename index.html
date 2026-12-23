@@ -2706,7 +2706,7 @@ button,[role="button"],summary{touch-action:manipulation}
           <summary>查看本期变化与对账<span aria-hidden="true" class="disclosureState">⌄</span></summary>
           <div class="savingOverviewBreakdownBody">
             <div class="savingOverviewDetailTitle">账户变动（所选期间）</div>
-            <div class="explainRow"><span>待转存资金预计变动</span><strong id="savingFreePrincipal">¥0</strong></div>
+            <div class="explainRow"><span>零花钱预计变化</span><strong id="savingFreePrincipal">¥0</strong></div>
             <strong id="savingShortChange" hidden></strong>
             <div class="explainRow"><span>银行资产变动</span><strong id="savingBankTotal">¥0</strong></div>
             <div class="savingOverviewTransferNote" id="savingAssetMovementHint" hidden></div>
@@ -3783,7 +3783,12 @@ function load(){
 function normalize(d){
   const s={...defaults,...d};
   s.settings={...defaults.settings,...(d.settings||{})};
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(s.settings.pocketOnlyFrom||""))s.settings.pocketOnlyFrom=td();
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(d.settings?.pocketOnlyFrom||"")){
+    // Existing transactions on upgrade day must still replay under old rules.
+    s.settings.pocketOnlyFrom=td();
+    s.settings.pocketOnlyLegacyIds=(d.tx||[]).filter(t=>t.date===td()||t.coveredDate===td()).map(t=>t.id);
+    s.settings.pocketOnlyLegacyDepositIds=(d.deposits||[]).filter(x=>x.startDate===td()).map(x=>x.id);
+  }
   if(!s.settings.dailyLiving && d.settings?.dailyFood) s.settings.dailyLiving=Number(d.settings.dailyFood)||0;
   if(!s.settings.monthlyGoal && d.settings?.saveGoal) s.settings.monthlyGoal=Number(d.settings.saveGoal)||0;
 
@@ -4661,6 +4666,15 @@ function writeOffProjectBorrow(borrowId){
   msg(`已核销 ${M(remaining)}；原挪用明细显示“已核销”，不再计入待补回。`);
 }
 function pocketOnlyAt(date=td()){return !!S.settings.pocketOnlyFrom&&date>=S.settings.pocketOnlyFrom;}
+function pocketOnlyEvent(t){
+  const date=t.date||td(),start=S.settings.pocketOnlyFrom;
+  if(!start||date<start)return false;
+  if(date>start||t.type==="pocket_only_migration")return true;
+  const legacy=S.settings.pocketOnlyLegacyIds||[];
+  if(legacy.includes(t.id)||legacy.includes(t.nextIncomeId)||legacy.includes(t.sourceId))return false;
+  if((S.settings.pocketOnlyLegacyDepositIds||[]).includes(t.bankDepositId))return false;
+  return true;
+}
 function accounting(asOf=td()){
   // Historical and future-dated wallet movements affect balances only from their effective date.
   const raw={safe:0,bills:0};
@@ -4807,8 +4821,10 @@ function accounting(asOf=td()){
     .sort((a,b)=>{
       if(String(a.date)!==String(b.date))return String(a.date).localeCompare(String(b.date));
 
-      if(a.type==="pocket_only_migration")return -1;
-      if(b.type==="pocket_only_migration")return 1;
+      if(a.date===S.settings.pocketOnlyFrom){
+        const phase=t=>t.type==="pocket_only_migration"?1:pocketOnlyEvent(t)?2:0;
+        const delta=phase(a)-phase(b);if(delta)return delta;
+      }
       const segmentA=receiptSegment(a),segmentB=receiptSegment(b);
       if(segmentA!==segmentB)return segmentA-segmentB;
       const pa=accountingDayPriority(a);
@@ -4946,7 +4962,7 @@ function accounting(asOf=td()){
       return;
     }
     if(t.type==="cycle_close_saving"){
-      if(pocketOnlyAt(t.date)){
+      if(pocketOnlyEvent(t)){
         // Positive cash remains pocket money. The incoming receipt still owns the new cycle.
         effects[t.id]={cycleCloseSaving:0,cycleCloseSourceBalance:N(raw.safe),cycleClosePocketOffset:0};
         return;
@@ -4993,7 +5009,7 @@ function accounting(asOf=td()){
       // do not consume the same ordinary funds twice or borrow from future income.
       const requested=Math.max(0,amount-pocketPart-externalPart);
       const savingDraw=t.direction==="in"
-        ?(ordinaryCheckpoint?Math.min(requested,Math.max(0,saving)):requested):0;
+        ?(pocketOnlyEvent(t)?requested:ordinaryCheckpoint?Math.min(requested,Math.max(0,saving)):requested):0;
       const fundingGap=t.direction==="in"?Math.max(0,requested-savingDraw):0;
       saving+=t.direction==="in"?-savingDraw:amount;
       ordinaryFundingGap+=fundingGap;
@@ -5367,7 +5383,7 @@ function accounting(asOf=td()){
     }finally{
       // Reclassify the legacy unallocated balance, never move physical cash.
       // Subsequent legacy-compatible credits/debits are immediately posted to pocket.
-      if(pocketOnlyAt(t.date||asOf)&&Math.abs(saving)>1e-9){
+      if(pocketOnlyEvent(t)&&Math.abs(saving)>1e-9){
         const moved=saving;
         raw.safe+=moved;saving=0;autoSavingDebt=0;
         effects[t.id]={...(effects[t.id]||{}),pocketOnlyReclassification:moved};
@@ -6232,7 +6248,7 @@ function effectiveIncomeAllocation(t){
   const lightPlans=lightPlanAllocationItemsForIncome(t);
   const lightPlanTotal=sm(lightPlans,x=>N(x.amount));
   const recordedSaving=N(t.alloc?.saving);
-  const releaseToPocket=pocketOnlyAt(t.date)&&t.alloc?.savingDestination!=="short";
+  const releaseToPocket=pocketOnlyEvent(t)&&t.alloc?.savingDestination!=="short";
   const saving=releaseToPocket?0:recordedSaving;
 
   // New-format income is always recomputed from the current surviving plans/reservations.
@@ -7506,7 +7522,7 @@ function render(){
       renderPlan();
       dirtyHeavyPanels.delete("plan");
     }else dirtyHeavyPanels.add("plan");
-    renderNow();
+    if(active==="now"){renderNow();dirtyHeavyPanels.delete("now");}else dirtyHeavyPanels.add("now");
     for(const tab of ["savings","history"]){
       if(!startupLazyPanels&&active===tab){
         if(tab==="savings")renderSavings();
@@ -11652,8 +11668,8 @@ function updateShortTransferHintRead(){
   const channel=wallet?shortFormRead(shortTransferSheet,date,"wallet:"+wallet.id,()=>Wallets.balanceAt(wallet.id,date)):0;
   const walletLabel=wallet?`，${wallet.name} ${M(channel)}${amount>0?` → ${M(channel+(action==="in"?-amount:amount))}`:""}`:"";
   const split=action==="in"?combinedSavingSplit(amount,shortFormRead(shortTransferSheet,date,"available",()=>combinedSavingsAvailable(date))):null;
-  const splitHint=split&&amount>0?` 待转存余额 ${M(split.saving)}，零花钱 ${M(split.pocket)}。${split.valid?"":"可用预算不足。"}`:"";
-  const note=action==="move"?"储蓄账户直接调拨，支付渠道及普通储蓄保持原额":action==="in"?"先使用待转存余额，再使用零花钱；支付渠道扣除全额":action==="out"?"到账渠道增加全额，可继续转账":action==="interest"?"仅登记到账收益":"属于主动储蓄取用，同时记录消费";
+  const splitHint=split&&amount>0?` 零花钱 ${M(split.pocket)}。${split.valid?"":"可用预算不足。"}`:"";
+  const note=action==="move"?"储蓄账户直接调拨，支付渠道及零花钱保持原额":action==="in"?"从零花钱转入；支付渠道扣除全额":action==="out"?"到账渠道增加全额，可继续转账":action==="interest"?"仅登记到账收益":"属于主动储蓄取用，同时记录消费";
   shortTransferHint.textContent=`${date} 锁定账户余额 ${M(balance)}${walletLabel}。 ${note}。${splitHint}`+(date>td()?" 未来日期到期后才更新余额。":"");
 }
 shortTransferAccount.addEventListener("change",updateShortTransferHint);
@@ -12791,6 +12807,7 @@ function scheduleIncomeCalculation(full){
   });
 }
 [incAmount,incSaving].forEach(x=>x.addEventListener("input",()=>scheduleIncomeCalculation(false)));
+incSavingDestination.addEventListener("change",()=>scheduleIncomeCalculation(false));
 incNextDate.addEventListener("input",()=>scheduleIncomeCalculation(true));
 document.getElementById("incReceivedDate").addEventListener("change",()=>scheduleIncomeCalculation(true));
 [incDeductLiving,incDeductBills].forEach(x=>x.addEventListener("change",()=>scheduleIncomeCalculation(true)));
@@ -12844,7 +12861,7 @@ saveIncome.onclick=()=>{
 };
 function saveIncomeNow(token){
   if(token!==incomeSaveToken||!incomeSheet.classList.contains("show"))return;
-  const amount=N(incAmount.value),saving=N(incSaving.value),selectedPlan=incPlan.value;
+  const amount=N(incAmount.value),saving=incSavingDestination.value==="ordinary"?0:N(incSaving.value),selectedPlan=incPlan.value;
   const isExtra=selectedPlan==="__extra__";
   const planId=isExtra?"":selectedPlan;
   const incomeNote=isExtra?incIncomeNote.value.trim():"";
@@ -13636,7 +13653,7 @@ extraSavingDestination.addEventListener("change",()=>{
 });
 extraSavingAccount.addEventListener("change",refreshExtraSavingDestination);
 extraSavingFunding.addEventListener("change",refreshExtraSavingDestination);
-extraSavingAmount.addEventListener("input",refreshExtraSavingCombinedPreview);
+extraSavingAmount.addEventListener("input",()=>framePreview(extraSavingSheet,"amount",refreshExtraSavingCombinedPreview));
 extraSavingDate.addEventListener("change",refreshExtraSavingDestination);
 
 saveExtraSaving.onclick=()=>{
@@ -13784,7 +13801,7 @@ function openBankDepositRead(){
   bankDepositTerm.value="36";
   bankDepositCustomTerm.value="";
   bankDepositMaturity.value=addMonths(td(),36);
-  bankDepositSource.value="existing";
+  bankDepositSource.value=activeShortAccounts().length?"short":"external";
   bankDepositSheet.dataset.sourceShortAccount="";
   bankDepositRenewal.value="manual";
   bankDepositNote.value="";
@@ -13869,6 +13886,7 @@ saveBankDeposit.onclick=()=>{
   }
   if(source==="existing"){
     const old=S.deposits.find(x=>x.id===id);
+    if(pocketOnlyAt()&&!old)return msg("请先将零花钱转入短期储蓄，再办理银行转存；外部资金请选择外部新增。");
     const restored=old&&old.source==="existing"?N(old.principal):0;
     const available=Math.max(0,N(bal().saving)+restored);
     if(principal>available){
@@ -14019,7 +14037,7 @@ transferPocketTarget.addEventListener("change",refreshPocketTransferTarget);
 transferPocketProject.addEventListener("change",recalcPocketTransfer);
 transferPocketSavingAccount.addEventListener("change",refreshPocketTransferTarget);
 transferPocketWalletFrom.addEventListener("change",recalcPocketTransfer);
-transferPocketAmount.addEventListener("input",recalcPocketTransfer);
+transferPocketAmount.addEventListener("input",()=>framePreview(pocketTransferSheet,"amount",recalcPocketTransfer));
 savePocketTransfer.onclick=()=>{
   const b=bal(),amount=Math.round(N(transferPocketAmount.value)*100)/100;
   if(amount<=0)return msg("请输入有效的转入金额");
@@ -14182,7 +14200,7 @@ function incomeEditDraft(t){
   const {recurring}=txIncomeEditSelection(t);
   const next=document.getElementById("editIncomeNext")?.value||"";
   const amount=Math.max(0,N(document.getElementById("editIncomeAmount")?.value));
-  const saving=Math.max(0,N(document.getElementById("editIncomeSaving")?.value));
+  const saving=pocketOnlyEvent(t)&&document.getElementById("editIncomeSavingDestination")?.value==="ordinary"?0:Math.max(0,N(document.getElementById("editIncomeSaving")?.value));
   const livingInfo=editedIncomeLivingPreview(t,recurring,next);
   const {start,end}=incomeEditCoverageWindow(t,recurring,next);
   const deductLiving=!!document.getElementById("editDeductLiving")?.checked;
@@ -15759,7 +15777,6 @@ function summary(){
 本周期账单待支付：${currentCycleBillStatus().complete?"已完成":currentCycleBillStatus().none?"暂无":M(currentCycleBillStatus().outstandingAmount)}
 当前专项余额合计：${M(projectTotal)}
 当前仍需覆盖的日常资金缺口：${M(Math.max(0,-N(a.raw.safe)))}
-当前普通储蓄余额：${M(ordinarySavingsAvailable())}
 银行转存提醒额度：${bankReminderThresholdValue()>0?M(bankReminderThresholdValue()):"未设置"}
 
 收入计划：
@@ -15814,6 +15831,7 @@ function activateMainTab(tab,{scrollTop=false}={}){
     const refresh=()=>{
     if(document.querySelector(".panel.active")?.id!==tab)return;
     withStartupCalculations(true,()=>{
+      if(tab==="now"){renderNow();Wallets.render();if(window.AA)AA.render();}
       if(tab==="plan")renderPlan();
       if(tab==="history")renderHistory();
       if(tab==="savings")renderSavings();
@@ -16086,9 +16104,9 @@ save();
 activateMainTab("now");
 </script>
 <script src="./credit.js?v=10-195"></script>
-<script src="./project-transfer.js?v=10-191"></script>
+<script src="./project-transfer.js?v=10-197"></script>
 <script src="./project-wallet.js?v=10-154"></script>
-<script src="./project-savings.js?v=10-191"></script>
+<script src="./project-savings.js?v=10-197"></script>
 <script src="./aa.js"></script>
 <script>
 // Keep the brand visible briefly while the actual ledger starts immediately.
