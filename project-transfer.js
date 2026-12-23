@@ -251,7 +251,7 @@ $("projectTransferConfirm").onclick=()=>{
     else S.tx=S.tx.filter(x=>x.id!==t.id);
     return msg("此调整会使某笔调拨的当日资金不足，请调整日期或金额");
   }
-  save();closeSheet("projectTransferSheet");render();
+  save();closeSheet("projectTransferSheet");scheduleRender();
   msg(original?"资金调拨已修改":"资金调拨已记账，专项已花与可用资金同步更新");
 };
 const baseFinance=projectFinanceDetailHtml;
@@ -431,7 +431,7 @@ $("projectSettlementConfirm").onclick=()=>{
     p.archived=true;p.archivedAt=td();
     S.tx.push({id:archiveId,date:td(),type:"project_archive",projectId:p.id,
       projectName:p.name,funded,spent,available,amount:available,settlementDestination:destination});
-    save();closeSheet("projectSettlementChoiceSheet");render();
+    save();closeSheet("projectSettlementChoiceSheet");scheduleRender();
     msg(`已归档「${p.name}」，结余 ${M(available)} 已归入${targetName(t)}`);
     return;
   }
@@ -449,7 +449,7 @@ $("projectSettlementConfirm").onclick=()=>{
   p.archived=true;p.archivedAt=td();
   S.tx.push({id:archiveId,date:td(),type:"project_archive",projectId:p.id,
     projectName:p.name,funded,spent,available,amount:available,settlementDestination:to.id});
-  save();closeSheet("projectSettlementChoiceSheet");render();
+  save();closeSheet("projectSettlementChoiceSheet");scheduleRender();
   msg(`已归档「${p.name}」，结余 ${M(available)} 已转入「${to.name}」`);
 };
 const originalRestore=restoreProject;
