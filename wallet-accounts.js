@@ -207,8 +207,7 @@ function mount(){
     field("from","转出账户"),field("to","转入账户"),
     '<div><label>转账金额</label><input id="wallet_transferAmount" type="number" inputmode="decimal" step="0.01" min="0.01"></div>',
     '<div><label>资金性质</label><select id="wallet_transferFunding">'+
-    '<option value="daily">可用资金</option><option value="ordinary">普通储蓄</option>'+
-    '<option value="mixed">混合资金</option></select></div>',
+    '<option value="daily">可用资金</option></select></div>',
     '<div id="wallet_transferOrdinaryRow" style="display:none">'+
     '<label>其中普通储蓄金额</label><input id="wallet_transferOrdinaryAmount" type="number" inputmode="decimal" step="0.01" min="0"></div>',
     '<div class="meta" id="wallet_transferFundingHint"></div>',
@@ -404,17 +403,17 @@ function saveAccount(){
       walletSameDayEffects:(S.tx||[]).filter(t=>t.id&&t.date===td()&&t.type!=="wallet_adjustment")
         .map(t=>({id:t.id,amount:effect(t,id)})),note:$("wallet_accountNote").value.trim()});
   }else S.paymentAccounts.push({id:"wallet_"+Date.now(),name:title,openingBalance:target});
-  save();closeSheet("walletAccountSheet");renderAll();msg("渠道余额已更新");
+  save();closeSheet("walletAccountSheet");scheduleRender();msg("渠道余额已更新");
 }
 function deleteAccount(){
   const id=$("wallet_accountId").value,a=account(id);if(!a)return;
-  if(Math.max(0,Number(S.settings?.ordinaryWalletShares?.[id])||0)>.005)
+  if(!pocketOnlyAt()&&Math.max(0,Number(S.settings?.ordinaryWalletShares?.[id])||0)>.005)
     return msg("请先在储蓄明细中将此渠道的普通储蓄分布调整为零");
   if(S.tx.some(t=>t.walletAccountId===id||t.fromAccountId===id||t.toAccountId===id))
     return msg("此渠道已有流水，请先变更关联流水");
   if(!confirm("删除支付渠道「"+a.name+"」？"))return;
   S.paymentAccounts=S.paymentAccounts.filter(x=>x.id!==id);
-  save();closeSheet("walletAccountSheet");renderAll();msg("渠道已删除");
+  save();closeSheet("walletAccountSheet");scheduleRender();msg("渠道已删除");
 }
 function refreshTransferFunding(){return typeof readView==="function"?readView(()=>refreshTransferFundingRead()):refreshTransferFundingRead();}
 function refreshTransferFundingRead(){
@@ -434,7 +433,7 @@ function refreshTransferFundingRead(){
     if(round(Number(input.value))>max+0.005)input.value=max.toFixed(2);
   }
   $("wallet_transferFundingHint").textContent=
-    "该渠道余额 "+money(snapshot.balance)+"，其中普通储蓄 "+money(saving);
+    "该渠道余额 "+money(snapshot.balance);
 }
 function openTransfer(){return typeof readView==="function"?readView(()=>openTransferRead()):openTransferRead();}
 function openTransferRead(){
@@ -469,7 +468,7 @@ function saveTransfer(){
   const total=Math.max(0,round(balance(from)));
   const free=Math.max(0,round(total-saving));
   if(ordinary>saving+0.005)return msg("该渠道普通储蓄金额不足");
-  if(round(amount-ordinary)>free+0.005)return msg("该渠道可用资金不足，请调整普通储蓄份额");
+  if(round(amount-ordinary)>free+0.005)return msg("该渠道可用资金不足");
   if(amount>balanceAt(from,date)+0.005)return msg("转账日期的账户余额不足");
   if(ordinary>0&&ordinary>accounting(date).saving+0.005)return msg("转账日期的普通储蓄余额不足");
   const dates=[...new Set([date,td(),...S.tx.map(t=>t.date).filter(d=>d&&d>=date)])].sort();
@@ -489,7 +488,7 @@ function saveTransfer(){
     S.settings.ordinaryWalletAbsorbedMovements=oldAbsorbed;
     return msg("普通储蓄渠道分布校验失败");
   }
-  save();closeSheet("walletTransferSheet");renderAll();
+  save();closeSheet("walletTransferSheet");scheduleRender();
   msg(ordinary>0?"渠道互转完成，普通储蓄分布已同步":"两个渠道余额已同步");
 }
 function openBillPayment(billId,dueDate){return typeof readView==="function"?readView(()=>openBillPaymentRead(billId,dueDate)):openBillPaymentRead(billId,dueDate);}
