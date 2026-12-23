@@ -256,7 +256,7 @@ modal.innerHTML='<div class="sheetCard"><div class="sheetTitle" id="projectSavin
  '<div id="projectSavingToRow"><label id="projectSavingToLabel">实际存放的支付渠道</label><select id="projectSavingTo"></select></div>'+
  '<div id="projectSavingVariableRow"><label>转入哪个可变动账户</label><select id="projectSavingVariable"></select></div>'+
  '<div id="projectSavingProjectRow"><label>资金所属专项</label><select id="projectSavingProject"></select></div>'+
- '<div id="projectSavingFundingRow"><label>资金来源</label><select id="projectSavingFunding"><option value="safe">零花钱</option><option value="saving">普通储蓄</option></select></div>'+
+ '<div id="projectSavingFundingRow"><label>资金来源</label><select id="projectSavingFunding"><option value="safe">零花钱</option></select></div>'+
  '<div id="projectSavingAmountRow"><label>金额</label><input id="projectSavingAmount" type="number" min="0.01" step="0.01" inputmode="decimal"></div>'+
  '<div class="note" id="projectSavingPreview"></div></div>'+
  '<div class="actions"><button type="button" class="ghost" id="projectSavingCancel">取消</button>'+
@@ -294,9 +294,9 @@ function open(mode,id=""){
   $("projectSavingAmountRow").hidden=mode==="new"||mode==="edit";
   $("projectSavingToLabel").textContent="实际转入渠道";
   $("projectSavingFromLabel").textContent=mode==="out"
-    ?"转出后普通储蓄存放的支付渠道":"资金实际转出渠道";
+    ?"转出后零花钱到账渠道":"资金实际转出渠道";
   $("projectSavingSheetTitle").textContent=({new:"新增可变动账户",edit:"编辑可变动账户",
-    in:"转入可变动账户",out:"转出到普通储蓄",move:"可变动账户间转存"})[mode];
+    in:"转入可变动账户",out:"转出到零花钱",move:"可变动账户间转存"})[mode];
   $("projectSavingConfirm").textContent=mode==="new"||mode==="edit"?"保存账户":"确认变动";
   $("projectSavingPreview").textContent="";
   modal.classList.add("show");
@@ -413,7 +413,7 @@ function record(){
     &&afterBudget.saving>=Math.min(0,beforeBudget.saving)-.005
     &&afterBudget.raw.safe>=Math.min(0,beforeBudget.raw.safe)-.005;
   if(!walletValid||!budgetValid){revert();return msg("本次变动导致支付渠道或资金池余额不足");}
-  if(mode==="out"){
+  if(mode==="out"&&!pocketOnlyAt()){
     const dist=ordinaryWalletDistribution();
     S.settings.ordinaryWalletShares={...dist.allocation};
     const reserved=reserveOrdinaryWalletShare(toWallet,amount);
