@@ -188,13 +188,13 @@ window.openProjectTransfer=function(fromId="",editId="",preferredSavingsTarget="
   $("projectTransferDate").max=td();
   $("projectTransferAmount").value=tx?.amount||"";
   $("projectTransferNote").value=tx?.note||"";
-  enhanceDateInputs();
-  syncDateDisplays();
+  enhanceDateInputs(modal);
+  syncDateDisplays(modal);
   refreshPreview();
   modal.classList.add("show");
 };
 for(const id of ["projectTransferFrom","projectTransferTo","projectTransferDate","projectTransferAmount","projectTransferSavingsTarget","projectTransferBankMode"])
-  $(id).addEventListener(id==="projectTransferAmount"?"input":"change",refreshPreview);
+  $(id).addEventListener(id==="projectTransferAmount"?"input":"change",id==="projectTransferAmount"?()=>framePreview(modal,"amount",refreshPreview):refreshPreview);
 function savingsTargetsValid(){
   const transfers=S.tx.filter(t=>t.type==="project_transfer"&&t.toProjectId==="__saving__");
   for(const t of transfers){
