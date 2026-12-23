@@ -206,10 +206,6 @@ function mount(){
     '<div class="sheet" id="walletTransferSheet"><div class="sheetCard"><div class="sheetTitle">渠道之间转账</div><div class="formGrid one">',
     field("from","转出账户"),field("to","转入账户"),
     '<div><label>转账金额</label><input id="wallet_transferAmount" type="number" inputmode="decimal" step="0.01" min="0.01"></div>',
-    '<div><label>资金性质</label><select id="wallet_transferFunding">'+
-    '<option value="daily">可用资金</option></select></div>',
-    '<div id="wallet_transferOrdinaryRow" style="display:none">'+
-    '<label>其中普通储蓄金额</label><input id="wallet_transferOrdinaryAmount" type="number" inputmode="decimal" step="0.01" min="0"></div>',
     '<div class="meta" id="wallet_transferFundingHint"></div>',
     '<div><label>日期</label><input id="wallet_transferDate" type="date"></div>',
     '<div><label>备注</label><input id="wallet_transferNote" placeholder="例如 微信转支付宝"></div>',
@@ -239,7 +235,7 @@ function mount(){
   initWalletNowFold();
   initWalletRelease();
   $("wallet_accountCancel").onclick=()=>closeSheet("walletAccountSheet");
-  $("wallet_transferCancel").onclick=()=>closeSheet("walletTransferSheet");
+  $("wallet_transferCancel").onclick=()=>{transferOpenToken++;closeSheet("walletTransferSheet");};
   $("wallet_billCancel").onclick=()=>closeSheet("walletBillSheet");
   $("walletAccountList").addEventListener("click",e=>{
     const row=e.target.closest("[data-wallet-id]");
@@ -255,11 +251,7 @@ function mount(){
   $("wallet_accountSave").onclick=saveAccount;
   $("wallet_accountDelete").onclick=deleteAccount;
   $("wallet_transferSave").onclick=saveTransfer;
-  ["wallet_from","wallet_transferFunding","wallet_transferAmount","wallet_transferOrdinaryAmount","wallet_transferDate"].forEach(id=>{
-    $(id).addEventListener("change",refreshTransferFunding);
-    if(id==="wallet_transferAmount"||id==="wallet_transferOrdinaryAmount")
-      $(id).addEventListener("input",refreshTransferFunding);
-  });
+  $("wallet_from").addEventListener("change",refreshTransferFunding);
   $("wallet_billSave").onclick=()=>{
     const d=$("walletBillSheet").dataset,id=selected("bill");
     closeSheet("walletBillSheet");
@@ -298,6 +290,9 @@ function render(){
   const list=accounts().filter(a=>!a.isProjectSubaccount).map(a=>({id:a.id,name:a.name,amount:window.Wallets.balance(a.id)}));
   // Now and Plan share the same canonical available balance.
   const availableList=list.map(a=>({...a,available:a.amount}));
+  const visibleBalances=new Map(list.map(a=>[a.id,a.amount]));
+  rememberTransferSnapshot(accounts().map(a=>({id:a.id,name:a.name,
+    amount:visibleBalances.has(a.id)?visibleBalances.get(a.id):window.Wallets.balance(a.id)})));
   // Read the reconciled ordinary-savings allocation used by the Savings page,
   // not the raw stored distribution. Zero and unallocated portions stay hidden.
   const ordinaryShares=typeof window.ordinaryWalletShares==="function"?window.ordinaryWalletShares():{};
@@ -415,81 +410,132 @@ function deleteAccount(){
   S.paymentAccounts=S.paymentAccounts.filter(x=>x.id!==id);
   save();closeSheet("walletAccountSheet");scheduleRender();msg("渠道已删除");
 }
-function refreshTransferFunding(){return typeof readView==="function"?readView(()=>refreshTransferFundingRead()):refreshTransferFundingRead();}
-function refreshTransferFundingRead(){
-  const from=$("wallet_from").value;
-  const snapshot=shortFormRead($("walletTransferSheet"),td(),"funding:"+from,()=>({
-    saving:typeof ordinaryWalletDistribution==="function"?Math.max(0,round(ordinaryWalletDistribution().allocation[from])):0,
-    balance:window.Wallets.balance(from)
-  }));
-  const saving=snapshot.saving;
-  const kind=$("wallet_transferFunding").value;
-  const amount=round(Number($("wallet_transferAmount").value));
-  $("wallet_transferOrdinaryRow").style.display=kind==="mixed"?"":"none";
-  if(kind==="mixed"){
-    const input=$("wallet_transferOrdinaryAmount");
-    const max=Math.min(Math.max(0,amount),saving);
-    input.max=max.toFixed(2);
-    if(round(Number(input.value))>max+0.005)input.value=max.toFixed(2);
-  }
-  $("wallet_transferFundingHint").textContent=
-    "该渠道余额 "+money(snapshot.balance);
+// Reuse the current Now-panel ledger snapshot; never re-run the project
+// accounting engine for a transfer form's input or account selection.
+let transferSnapshot=null,transferOpenToken=0,transferSaving=false;
+function rememberTransferSnapshot(rows){
+  transferSnapshot={state:S,tx:S.tx,count:S.tx.length,revision:ledgerRevision,date:td(),rows,
+    byId:new Map(rows.map(a=>[a.id,a.amount]))};
+  return transferSnapshot;
 }
-function openTransfer(){return typeof readView==="function"?readView(()=>openTransferRead()):openTransferRead();}
-function openTransferRead(){
-  resetShortForm($("walletTransferSheet"));
-  refreshSelectors();
-  $("wallet_from").value=accounts()[0]?.id||"";
-  $("wallet_to").value=accounts()[1]?.id||"";
-  $("wallet_transferDate").value=td();
-  $("wallet_transferDate").max=td();
+function transferSnapshotIsCurrent(snapshot=transferSnapshot){
+  return !!snapshot&&snapshot.state===S&&snapshot.tx===S.tx&&snapshot.count===S.tx.length
+    &&snapshot.revision===ledgerRevision&&snapshot.date===td();
+}
+function refreshTransferFunding(){
+  const id=$("wallet_from").value;
+  const balance=transferSnapshotIsCurrent()?transferSnapshot.byId.get(id):undefined;
+  $("wallet_transferFundingHint").textContent=balance===undefined?"":"该渠道余额 "+money(balance);
+}
+function setTransferSelectors(rows){
+  const markup='<option value="">未指定渠道</option>'+rows.map(a=>
+    '<option value="'+clean(a.id)+'">'+clean(a.name)+(a.amount===undefined?"":" · "+money(a.amount))+'</option>').join("");
+  ["from","to"].forEach(key=>{
+    const el=$("wallet_"+key),previous=el.value;
+    if(el.dataset.walletOptionsMarkup!==markup){
+      el.innerHTML=markup;
+      el.dataset.walletOptionsMarkup=markup;
+    }
+    if(account(previous)&&el.value!==previous)el.value=previous;
+  });
+}
+// Yield a paint even on a cold/stale snapshot; the form itself is usable
+// immediately. The actual save always checks fresh ledger balances.
+function afterTransferPaint(work){
+  let fired=false;
+  const run=()=>{if(fired)return;fired=true;work();};
+  requestAnimationFrame(()=>setTimeout(run,0));
+  setTimeout(run,100);
+}
+function openTransfer(){
+  if(transferSaving)return;
+  const sheet=$("walletTransferSheet"),token=++transferOpenToken;
+  const ready=transferSnapshotIsCurrent();
+  const rows=ready?transferSnapshot.rows:accounts().map(a=>({id:a.id,name:a.name}));
+  setTransferSelectors(rows);
+  $("wallet_from").value=rows[0]?.id||"";
+  $("wallet_to").value=rows[1]?.id||"";
+  const date=td();
+  $("wallet_transferDate").value=date;
+  $("wallet_transferDate").max=date;
   $("wallet_transferAmount").value="";
-  $("wallet_transferOrdinaryAmount").value="0";
-  $("wallet_transferFunding").value="daily";
   $("wallet_transferNote").value="";
+  $("wallet_transferSave").disabled=false;
+  $("wallet_transferSave").textContent="确认转账";
   refreshTransferFunding();
-  $("walletTransferSheet").classList.add("show");
-  if(typeof syncDateDisplays==="function")syncDateDisplays($("walletTransferSheet"));
+  sheet.classList.add("show");
+  if(typeof syncDateDisplays==="function")syncDateDisplays(sheet);
+  if(!ready)afterTransferPaint(()=>{
+    if(token!==transferOpenToken||!sheet.classList.contains("show")||transferSaving)return;
+    try{
+      const snapshot=readView(()=>rememberTransferSnapshot(accounts().map(a=>({
+        id:a.id,name:a.name,amount:window.Wallets.balance(a.id)}))));
+      setTransferSelectors(snapshot.rows);
+      refreshTransferFunding();
+    }catch(error){msg("余额预览暂不可用，保存时将重新校验");}
+  });
+}
+function transferValidationDates(date,today,rows){
+  return [...new Set([date,today,...rows.map(t=>t.date).filter(d=>d&&d>=date)])].sort();
+}
+function commitWalletTransfer(draft){
+  const {from,to,date,amount,note}=draft,today=td();
+  const previous=S.tx;
+  const dates=transferValidationDates(date,today,previous);
+  // Ordinary daily transfers do not touch budget allocations or project holdings.
+  // For a transfer appended today with no future rows, its source debit is
+  // exactly the amount; same-day checkpoints also include subsequent rows.
+  const direct=date===today&&dates.length===1;
+  const before=readView(()=>{
+    const current=window.Wallets.balanceAt(from,today);
+    if(amount>Math.max(0,current)+.005)return {error:"该渠道可用资金不足"};
+    if(direct)return {current,balances:[current]};
+    const balances=dates.map(d=>window.Wallets.balanceAt(from,d));
+    if(amount>balances[0]+.005)return {error:"转账日期的账户余额不足"};
+    return {current,balances};
+  });
+  if(before.error)return before.error;
+  const entry={id:"wt"+Date.now()+"_"+Math.random().toString(36).slice(2,6),
+    type:"wallet_transfer",date,fromAccountId:from,toAccountId:to,amount,ordinaryAmount:0,note};
+  S.tx=[...previous,entry];
+  invalidateCalculationScope();
+  try{
+    // Backdated/future-sensitive entries must still pass every affected date.
+    if(!direct&&!readView(()=>dates.every((d,i)=>
+      window.Wallets.balanceAt(from,d)>=Math.min(0,before.balances[i])-.005))){
+      S.tx=previous;invalidateCalculationScope();
+      return "这笔转账会造成后续账户余额不足，请检查日期";
+    }
+    save();
+  }catch(error){
+    S.tx=previous;invalidateCalculationScope();throw error;
+  }
+  return "";
 }
 function saveTransfer(){
+  if(transferSaving)return;
   const from=$("wallet_from").value,to=$("wallet_to").value,date=$("wallet_transferDate").value||td();
-  const amount=round(Number($("wallet_transferAmount").value));
+  const raw=$("wallet_transferAmount").value,amount=round(Number(raw));
   if(!account(from)||!account(to)||from===to)return msg("请选择两个不同渠道");
-  if(!Number.isFinite(amount)||amount<=0)return msg("请输入有效的转账金额");
+  if(!raw.trim()||!Number.isFinite(Number(raw))||amount<=0)return msg("请输入有效的转账金额");
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||date>td())return msg("请选择有效的转账日期");
-  const kind=$("wallet_transferFunding").value;
-  const input=$("wallet_transferOrdinaryAmount").value;
-  const ordinary=kind==="ordinary"?amount:kind==="mixed"?round(Number(input)):0;
-  if(kind==="mixed"&&(input.trim()===""||!Number.isFinite(Number(input))||Number(input)<0))
-    return msg("请输入有效的普通储蓄金额");
-  if(ordinary<0||ordinary>amount+0.005)return msg("普通储蓄金额须介于零和转账金额之间");
-  const distribution=ordinaryWalletDistribution();
-  const saving=Math.max(0,round(distribution.allocation[from]));
-  const total=Math.max(0,round(balance(from)));
-  const free=Math.max(0,round(total-saving));
-  if(ordinary>saving+0.005)return msg("该渠道普通储蓄金额不足");
-  if(round(amount-ordinary)>free+0.005)return msg("该渠道可用资金不足");
-  if(amount>balanceAt(from,date)+0.005)return msg("转账日期的账户余额不足");
-  if(ordinary>0&&ordinary>accounting(date).saving+0.005)return msg("转账日期的普通储蓄余额不足");
-  const dates=[...new Set([date,td(),...S.tx.map(t=>t.date).filter(d=>d&&d>=date)])].sort();
-  const before=dates.map(d=>balanceAt(from,d));
-  const oldShares={...(S.settings.ordinaryWalletShares||{})};
-  const oldAbsorbed={...(S.settings.ordinaryWalletAbsorbedMovements||{})};
-  S.tx.push({id:"wt"+Date.now()+Math.random().toString(36).slice(2,5),
-    type:"wallet_transfer",date,fromAccountId:from,toAccountId:to,
-    amount,ordinaryAmount:ordinary,note:$("wallet_transferNote").value.trim()});
-  if(!dates.every((d,i)=>balanceAt(from,d)>=Math.min(0,before[i])-0.005)){
-    S.tx.pop();
-    return msg("这笔转账会造成后续账户余额不足，请检查日期");
-  }
-  if(ordinary>0&&!moveOrdinaryWalletShares(from,to,ordinary,distribution)){
-    S.tx.pop();
-    S.settings.ordinaryWalletShares=oldShares;
-    S.settings.ordinaryWalletAbsorbedMovements=oldAbsorbed;
-    return msg("普通储蓄渠道分布校验失败");
-  }
-  save();closeSheet("walletTransferSheet");scheduleRender();
-  msg(ordinary>0?"渠道互转完成，普通储蓄分布已同步":"两个渠道余额已同步");
+  const draft={from,to,date,amount,note:$("wallet_transferNote").value.trim()};
+  const button=$("wallet_transferSave"),cancel=$("wallet_transferCancel"),token=transferOpenToken;
+  transferSaving=true;button.disabled=true;cancel.disabled=true;button.textContent="校验中…";
+  afterTransferPaint(()=>{
+    try{
+      if(token!==transferOpenToken||!$("walletTransferSheet").classList.contains("show"))return;
+      const error=commitWalletTransfer(draft);
+      if(error)return msg(error);
+      transferOpenToken++;
+      closeSheet("walletTransferSheet");
+      scheduleRender();
+      msg("两个渠道余额已同步");
+    }catch(error){msg("转账未保存，请检查账目或存储空间后重试");}
+    finally{
+      transferSaving=false;button.disabled=false;cancel.disabled=false;button.textContent="确认转账";
+    }
+  });
 }
 function openBillPayment(billId,dueDate){return typeof readView==="function"?readView(()=>openBillPaymentRead(billId,dueDate)):openBillPaymentRead(billId,dueDate);}
 function openBillPaymentRead(billId,dueDate){
