@@ -14,7 +14,7 @@ const targetName=t=>{
 };
 const savingTargetValue=t=>t?.savingDestination==="short"?"short:"+t.shortAccountId
   :t?.savingDestination==="bank"?"bank:"+t.bankDepositId:"ordinary";
-const targetOptions=()=>'<option value="ordinary">储蓄余额（可调配）</option>'+
+const targetOptions=()=>'<option value="ordinary">零花钱</option>'+
   (S.shortAccounts||[]).map(a=>`<option value="short:${esc(a.id)}">短期储蓄 · ${esc(a.name)}</option>`).join("")+
   (S.deposits||[]).filter(d=>N(d.principal)>0).map(d=>
     `<option value="bank:${esc(d.id)}">银行存款 · ${esc(d.name)}</option>`).join("");
@@ -164,7 +164,7 @@ function refreshPreview(){
         ?"归入该银行项目已登记的本金，银行本金总额保持原值。"
         :options.savingDestination==="bank"?"从专项转入该银行项目，新增本金按调拨日期开始计息。"
         :options.savingDestination==="short"?"资金转入指定短期储蓄账户，维持锁定属性。"
-        :"转入储蓄余额，成为可调配资金。")
+        :"转入零花钱，成为可调配资金。")
       :"调出金额计入原专项已花；调入资金优先冲抵目标专项历史支出，余款成为可用资金。"}`;
 }
 window.openProjectTransfer=function(fromId="",editId="",preferredSavingsTarget=""){
