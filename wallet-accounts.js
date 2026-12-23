@@ -403,7 +403,7 @@ function saveAccount(){
       walletSameDayEffects:(S.tx||[]).filter(t=>t.id&&t.date===td()&&t.type!=="wallet_adjustment")
         .map(t=>({id:t.id,amount:effect(t,id)})),note:$("wallet_accountNote").value.trim()});
   }else S.paymentAccounts.push({id:"wallet_"+Date.now(),name:title,openingBalance:target});
-  save();closeSheet("walletAccountSheet");renderAll();msg("渠道余额已更新");
+  save();closeSheet("walletAccountSheet");scheduleRender();msg("渠道余额已更新");
 }
 function deleteAccount(){
   const id=$("wallet_accountId").value,a=account(id);if(!a)return;
@@ -413,7 +413,7 @@ function deleteAccount(){
     return msg("此渠道已有流水，请先变更关联流水");
   if(!confirm("删除支付渠道「"+a.name+"」？"))return;
   S.paymentAccounts=S.paymentAccounts.filter(x=>x.id!==id);
-  save();closeSheet("walletAccountSheet");renderAll();msg("渠道已删除");
+  save();closeSheet("walletAccountSheet");scheduleRender();msg("渠道已删除");
 }
 function refreshTransferFunding(){return typeof readView==="function"?readView(()=>refreshTransferFundingRead()):refreshTransferFundingRead();}
 function refreshTransferFundingRead(){
@@ -488,7 +488,7 @@ function saveTransfer(){
     S.settings.ordinaryWalletAbsorbedMovements=oldAbsorbed;
     return msg("普通储蓄渠道分布校验失败");
   }
-  save();closeSheet("walletTransferSheet");renderAll();
+  save();closeSheet("walletTransferSheet");scheduleRender();
   msg(ordinary>0?"渠道互转完成，普通储蓄分布已同步":"两个渠道余额已同步");
 }
 function openBillPayment(billId,dueDate){return typeof readView==="function"?readView(()=>openBillPaymentRead(billId,dueDate)):openBillPaymentRead(billId,dueDate);}
