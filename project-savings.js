@@ -215,6 +215,9 @@ function historyFor(a){
       rows.push({date:t.date,text:t.toVariableAccountId===a.id?"账户间调入":"账户间调出",
         amount:(t.toVariableAccountId===a.id?1:-1)*R(t.amount),
         meta:nameProject(t.projectId)});
+    }else if(t.type==="expense"&&t.bucket==="project"&&t.holdingVariableAccountId===a.id){
+      rows.push({date:t.date,text:t.projectBorrow?"专项挪用":"专项付款",
+        amount:-Math.max(0,R(t.amount)-R(t.projectOverrunAmount)),meta:(t.note||nameProject(t.refId))+" · "+wallet(t.walletAccountId)});
     }else if(t.type==="project_transfer"
       &&(t.fromVariableAccountId===a.id||t.toVariableAccountId===a.id)){
       rows.push({date:t.date,text:t.fromVariableAccountId===a.id?"专项转出":"专项调入",
@@ -317,7 +320,8 @@ function open(mode,id=""){
   selectField("projectSavingProject",a?.projectId||Object.keys(balances)[0]||"");
   $("projectSavingNameRow").hidden=!(mode==="new"||mode==="edit");
   $("projectSavingFromRow").hidden=(mode==="new"||mode==="edit");
-  $("projectSavingToRow").hidden=mode==="in"?!!a?.walletAccountId:!(mode==="new"||mode==="edit"&&!a?.walletAccountId);
+  $("projectSavingToRow").hidden=mode==="in"?!!a?.walletAccountId:!(mode==="new"||mode==="edit");
+  $("projectSavingTo").disabled=mode==="edit"&&!!a?.walletAccountId;
   if(mode==="new"||mode==="edit")selectField("projectSavingTo",a?.walletAccountId||"");
   $("projectSavingVariableRow").hidden=mode!=="move";
   $("projectSavingProjectRow").hidden=mode==="new"||mode==="edit";
@@ -329,7 +333,8 @@ function open(mode,id=""){
   $("projectSavingSheetTitle").textContent=({new:"新增可变动账户",edit:"编辑可变动账户",
     in:"转入可变动账户",out:"转出到零花钱",move:"可变动账户间转存"})[mode];
   $("projectSavingConfirm").textContent=mode==="new"||mode==="edit"?"保存账户":"确认变动";
-  $("projectSavingPreview").textContent="";
+  $("projectSavingPreview").textContent=mode==="edit"&&a?.walletAccountId
+    ?"存放渠道与历史流水关联。实际跨渠道移动请使用转存账户；历史渠道误记需核对后更正。":"";
   modal.classList.add("show");
 }
 function sourceWalletAmount(accountId,day=td()){return Math.max(0,R(Wallets.balanceAt(accountId,day)))}
@@ -352,8 +357,10 @@ function record(){
     const name=$("projectSavingName").value.trim();
     if(!name)return msg("请输入账户名称");
     // Renaming must never move funds or rewrite the historical wallet link.
+    if(!a.walletAccountId&&Wallets.account(destination)&&R(snapshot().totals[a.id])>.005)
+      return msg("该账户已有历史预留，需先核对实际资金及渠道流水，不能直接更改归属");
     a.name=name;
-    if(!a.walletAccountId&&Wallets.account(destination)&&R(snapshot().totals[a.id])<=.005)a.walletAccountId=destination;
+    if(!a.walletAccountId&&Wallets.account(destination))a.walletAccountId=destination;
     save();closeSheet("projectSavingsSheet");scheduleRender();return msg("可变动账户已更新");
   }
   if(amount<=0)return msg("请输入有效金额");
