@@ -164,7 +164,7 @@ function snapshot(asOf=td()){
 }
 // For historical edits use the same before-transaction cutoff as the budget
 // engine. For new entries include existing movements through the payment date.
-window.projectSavingsPaymentBalances=startupMemo(function(pid,asOf=td(),excludeId=""){
+window.projectSavingsPaymentAccounts=startupMemo(function(pid,asOf=td(),excludeId=""){
   const original=S.tx;
   if(excludeId){
     const target=original.find(t=>t.id===excludeId);
@@ -173,14 +173,18 @@ window.projectSavingsPaymentBalances=startupMemo(function(pid,asOf=td(),excludeI
       (t.date===asOf&&(t.type==="income"||txStamp(t)<stamp))));
   }
   try{
-    const row=snapshot(asOf).funds[pid]||{}, result={};
-    for(const [id,amount] of Object.entries(row)){
-      const wid=account(id)?.walletAccountId||"";
-      if(!Wallets.account(wid)||R(amount)<=.005)continue;
-      result[wid]=R((result[wid]||0)+R(amount));
-    }
-    return result;
+    const row=snapshot(asOf).funds[pid]||{};
+    return accounts().filter(a=>R(row[a.id])>.005||a.id===defaultId(pid))
+      .map(a=>({id:a.id,name:a.name,walletId:a.walletAccountId||"",amount:R(row[a.id])}));
   }finally{S.tx=original;}
+},true);
+window.projectSavingsPaymentBalances=startupMemo(function(pid,asOf=td(),excludeId=""){
+  const result={};
+  for(const a of window.projectSavingsPaymentAccounts(pid,asOf,excludeId)){
+    if(!Wallets.account(a.walletId)||a.amount<=.005)continue;
+    result[a.walletId]=R((result[a.walletId]||0)+a.amount);
+  }
+  return result;
 },true);
 // The wallet ledger uses this same dated snapshot for balances, calibration,
 // selectors and validation. Archived accounts do not contribute to current funds.
@@ -268,7 +272,7 @@ function refresh(){
       '<button data-op="out" data-id="'+E(a.id)+'">转出</button>'+
       '<button data-op="move" data-id="'+E(a.id)+'">转存账户</button>'+
       '<button data-op="edit" data-id="'+E(a.id)+'">编辑</button></span></div>'+
-      '<div class="varBreakdown">'+(belonging||'<div class="note">当前余额 ¥0</div>')+'</div>'+
+      '<div class="varBreakdown"><div class="note">实际存放渠道：'+E(wallet(a.walletAccountId))+'</div>'+(belonging||'<div class="note">当前余额 ¥0</div>')+'</div>'+
       '<details class="varHistory"><summary>变动记录</summary>'+(detail||'<div class="note">暂无记录</div>')+'</details></details>';
   }).join(""):'<div class="note">新增可变动账户后，可以在收入分配中选择存入。</div>';
 }
@@ -313,12 +317,13 @@ function open(mode,id=""){
   selectField("projectSavingProject",a?.projectId||Object.keys(balances)[0]||"");
   $("projectSavingNameRow").hidden=!(mode==="new"||mode==="edit");
   $("projectSavingFromRow").hidden=(mode==="new"||mode==="edit");
-  $("projectSavingToRow").hidden=mode!=="in"||!!a?.walletAccountId;
+  $("projectSavingToRow").hidden=mode==="in"?!!a?.walletAccountId:!(mode==="new"||mode==="edit"&&!a?.walletAccountId);
+  if(mode==="new"||mode==="edit")selectField("projectSavingTo",a?.walletAccountId||"");
   $("projectSavingVariableRow").hidden=mode!=="move";
   $("projectSavingProjectRow").hidden=mode==="new"||mode==="edit";
   $("projectSavingFundingRow").hidden=mode!=="in";
   $("projectSavingAmountRow").hidden=mode==="new"||mode==="edit";
-  $("projectSavingToLabel").textContent="实际转入渠道";
+  $("projectSavingToLabel").textContent=mode==="new"||mode==="edit"?"实际存放渠道":"实际转入渠道";
   $("projectSavingFromLabel").textContent=mode==="out"
     ?"转出后零花钱到账渠道":"资金实际转出渠道";
   $("projectSavingSheetTitle").textContent=({new:"新增可变动账户",edit:"编辑可变动账户",
@@ -338,7 +343,7 @@ function record(){
     // The account name is the user-facing destination. Keep a separate internal
     // wallet link only for ledger reconciliation; bind an unmatched account on first funding.
     const matchingWallets=wallets().filter(w=>String(w.name||"").trim()===name);
-    S.variableSavingsAccounts.push({id:newId("va_"),name,walletAccountId:matchingWallets.length===1?matchingWallets[0].id:"",
+    S.variableSavingsAccounts.push({id:newId("va_"),name,walletAccountId:Wallets.account(destination)?destination:matchingWallets.length===1?matchingWallets[0].id:"",
       createdAt:td(),projectId:""});
     save();closeSheet("projectSavingsSheet");scheduleRender();return msg("可变动账户已添加");
   }
@@ -348,6 +353,7 @@ function record(){
     if(!name)return msg("请输入账户名称");
     // Renaming must never move funds or rewrite the historical wallet link.
     a.name=name;
+    if(!a.walletAccountId&&Wallets.account(destination)&&R(snapshot().totals[a.id])<=.005)a.walletAccountId=destination;
     save();closeSheet("projectSavingsSheet");scheduleRender();return msg("可变动账户已更新");
   }
   if(amount<=0)return msg("请输入有效金额");
