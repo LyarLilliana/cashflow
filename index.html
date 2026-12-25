@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-200";
+  const build="10-201";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -14424,6 +14424,8 @@ function refreshExpenseEditFields(t,selectedRef=""){
     ref.innerHTML="";
   }
 
+  const sourcePid=borrow?document.getElementById("editExpenseBorrowProject")?.value:bucket==="project"?ref.value:"";
+  syncProjectPaymentSource("edit",sourcePid,document.getElementById("editExpenseDate").value||t.date||td(),t);
   if(bucket==="project"){
     const pid=ref.value;
     const date=document.getElementById("editExpenseDate").value||t.date||td();
@@ -14902,6 +14904,7 @@ function openTxEditRead(id){
   }
 
   Wallets.injectEditor(t);
+  if(t.type==="expense"&&document.getElementById("editExpenseBucket"))refreshExpenseEditFields(t);
   if(t.type==="living_settlement")livingPayFieldSetup("editLiving",t,t.coveredDate||t.date,"editLivingActual","wallet_edit");
   // The same clipped native-picker layer as the other iOS forms.
   enhanceDateInputs(editTxSheet);
@@ -15073,7 +15076,7 @@ saveTxEdit.onclick=()=>{
 
     if(bucket==="project"){
       const before=projectBalanceBeforeEdit(refId,t.id,date);
-      const error=projectPaymentChannelError(refId,date,amount,before,document.getElementById("wallet_edit")?.value||"",t.id);
+      const error=projectPaymentChannelError(refId,date,amount,before,document.getElementById("wallet_edit")?.value||"",t.id,document.getElementById("projectPaymentSource_edit")?.value||"");
       if(error)return msg(error);
     }
 
@@ -15105,6 +15108,8 @@ saveTxEdit.onclick=()=>{
     }
 
     t.bucket=bucket;
+    if(bucket==="project")t.holdingVariableAccountId=document.getElementById("projectPaymentSource_edit")?.value||"";
+    else delete t.holdingVariableAccountId;
     t.projectBorrow=projectBorrow;
     t.projectBorrowTemporary=projectBorrow&&document.getElementById("editExpenseBorrowDisposition").value==="temporary";
     t.amount=amount;
@@ -15349,6 +15354,8 @@ function openSpendRead(){
   spendNote.value="";
   wallet_spend.value=Wallets.account(S.settings.walletSpendDefault)?S.settings.walletSpendDefault:"";
   delete wallet_spend.dataset.projectPaymentKey;
+  const source=document.getElementById("projectPaymentSource_spend");
+  if(source){source.value="";delete source.dataset.projectKey;}
   spendDate.value=td();
   spendDate.max=td();
   refreshSpendRefs();
@@ -15356,33 +15363,62 @@ function openSpendRead(){
   spendSheet.classList.add("show");
 }
 // Keep the logical project budget distinct from the physical payment account.
-function projectPaymentChannelError(pid,date,amount,projectAvailable,walletId,excludeId=""){
-  if(!Wallets.account(walletId))return "请选择专项实际付款渠道";
+function projectPaymentChannelError(pid,date,amount,projectAvailable,walletId,excludeId="",sourceId=""){
+  const source=window.projectSavingsPaymentAccounts(pid,date,excludeId).find(a=>a.id===sourceId);
+  if(!source)return "请选择实际付款的可变动账户";
+  if(!Wallets.account(source.walletId)||source.walletId!==walletId)return "请在储蓄页核对该可变动账户的实际存放渠道";
   const need=Math.min(Math.max(0,N(amount)),Math.max(0,N(projectAvailable)));
-  if(need<=.005)return "";
-  const balances=window.projectSavingsPaymentBalances(pid,date,excludeId);
-  const held=N(balances[walletId]);
-  if(held+.005>=need)return "";
-  return "所选渠道仅存放该专项 "+M(held)+"，本次需核销 "+M(need)
-    +"。请先核对专项实际存放位置；如已跨渠道转存，请在储蓄页登记真实的专项转存后再付款。";
+  if(source.amount+.005>=need)return "";
+  return "所选可变动账户仅有该专项 "+M(source.amount)+"，本次需核销 "+M(need)
+    +"。请先核对专项存放位置或登记实际转存，再付款。";
 }
-function syncProjectPaymentChannel(pid,date){
-  const el=document.getElementById("wallet_spend");
-  if(!el)return "";
-  const key=pid?pid+"|"+date:"";
-  if(!key){
-    if(el.dataset.projectPaymentKey)el.value=Wallets.account(S.settings.walletSpendDefault)?S.settings.walletSpendDefault:"";
-    delete el.dataset.projectPaymentKey;
+function syncProjectPaymentSource(mode,pid,date,tx=null){
+  const walletEl=document.getElementById("wallet_"+mode);
+  const walletField=walletEl?.closest(".walletField");
+  if(!walletEl||!walletField)return "";
+  const id="projectPaymentSource_"+mode;
+  let source=document.getElementById(id),row=source?.parentElement;
+  if(!pid){
+    if(row)row.style.display="none";
+    if(walletEl.dataset.projectPaymentKey){
+      walletEl.value=mode==="spend"?(Wallets.account(S.settings.walletSpendDefault)?S.settings.walletSpendDefault:""):(tx?.walletAccountId||"");
+      delete walletEl.dataset.projectPaymentKey;
+      walletField.style.display="";
+    }
     return "";
   }
-  const balances=shortFormRead(spendSheet,date,"projectWallet:"+pid,()=>window.projectSavingsPaymentBalances(pid,date));
-  const choices=Object.entries(balances).filter(([id,n])=>Wallets.account(id)&&N(n)>.005).sort((a,b)=>b[1]-a[1]);
-  if(el.dataset.projectPaymentKey!==key){
-    el.dataset.projectPaymentKey=key;
-    if(!choices.some(([id])=>id===el.value))el.value=choices[0]?.[0]||"";
+  if(!source){
+    row=document.createElement("div");
+    row.innerHTML='<label for="'+id+'">实际付款来源（可变动账户）</label><select id="'+id+'"></select>';
+    walletField.parentElement.insertBefore(row,walletField);
+    source=document.getElementById(id);
+    source.addEventListener("change",()=>{
+      if(mode==="spend")refreshProjectOverrunUI();
+      else if(tx)refreshExpenseEditFields(tx);
+    });
   }
-  return "；所选渠道专项预留 "+M(N(balances[el.value]));
+  row.style.display="";
+  walletField.style.display="none";
+  const choices=shortFormRead(mode==="spend"?spendSheet:editTxSheet,date,"projectSources:"+pid+":"+(tx?.id||""),()=>window.projectSavingsPaymentAccounts(pid,date,tx?.id||""));
+  const key=pid+"|"+date;
+  const old=source.value;
+  const markup='<option value="">请选择付款的可变动账户</option>'+choices.map(a=>
+    '<option value="'+esc(a.id)+'">'+esc(a.name)+' · '+esc(Wallets.account(a.walletId)?.name||"渠道待核对")+' · '+M(a.amount)+'</option>').join("");
+  if(source.dataset.sourceMarkup!==markup){source.innerHTML=markup;source.dataset.sourceMarkup=markup;}
+  if(source.dataset.projectKey!==key){
+    const same=choices.filter(a=>a.walletId===tx?.walletAccountId);
+    source.value=choices.some(a=>a.id===old)?old
+      :choices.some(a=>a.id===tx?.holdingVariableAccountId)?tx.holdingVariableAccountId
+      :tx?(same.length===1?same[0].id:"")
+      :(choices.length===1?choices[0].id:"");
+    source.dataset.projectKey=key;
+  }else if(choices.some(a=>a.id===old))source.value=old;
+  const chosen=choices.find(a=>a.id===source.value);
+  walletEl.dataset.projectPaymentKey=key;
+  walletEl.value=Wallets.account(chosen?.walletId)?chosen.walletId:"";
+  return chosen?"；"+chosen.name+" · "+(Wallets.account(chosen.walletId)?.name||"渠道待核对")+" · 专项预留 "+M(chosen.amount):"；请选择实际付款的可变动账户";
 }
+function syncProjectPaymentChannel(pid,date){return syncProjectPaymentSource("spend",pid,date);}
 function refreshProjectOverrunUI(){return readView(()=>refreshProjectOverrunUIRead());}
 function refreshProjectOverrunUIRead(){
   const pid=spendBucket.value==="project"?spendRef.value
@@ -15569,7 +15605,7 @@ function saveSpendNow(){
     if(amount>available+0.005)return msg(`「${p.name}」当前可挪用 ${M(available)}，请调整金额`);
   }
   if(bucket==="project"){
-    const error=projectPaymentChannelError(refId,spendDateValue,amount,available,document.getElementById("wallet_spend")?.value||"");
+    const error=projectPaymentChannelError(refId,spendDateValue,amount,available,document.getElementById("wallet_spend")?.value||"","",document.getElementById("projectPaymentSource_spend")?.value||"");
     if(error)return msg(error);
   }
 
@@ -15657,7 +15693,8 @@ function saveSpendNow(){
     date:spendDateValue,
     type:"expense",
     cycleIncomeId,
-    walletAccountId:Wallets.selected("spend"),
+    walletAccountId:bucket==="project"?document.getElementById("wallet_spend").value:Wallets.selected("spend"),
+    ...(bucket==="project"?{holdingVariableAccountId:document.getElementById("projectPaymentSource_spend").value}:{}),
     bucket,
     amount,
     refId,
@@ -16176,7 +16213,7 @@ activateMainTab("now");
 <script src="./credit.js?v=10-195"></script>
 <script src="./project-transfer.js?v=10-198"></script>
 <script src="./project-wallet.js?v=10-154"></script>
-<script src="./project-savings.js?v=10-200"></script>
+<script src="./project-savings.js?v=10-201"></script>
 <script src="./aa.js"></script>
 <script>
 // Paint the shell first. Reconcile and paint the current ledger on the next turn.
