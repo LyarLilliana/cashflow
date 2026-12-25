@@ -557,7 +557,11 @@ function editSelected(t){
   const id=$("wallet_edit")?.value||"";
   t.walletAccountId=account(id)?id:"";
 }
-function inlineTag(t){return t?.walletAccountId&&account(t.walletAccountId)?" · "+clean(name(t.walletAccountId)):"";}
+function inlineTag(t){
+  if(t?.walletAccountId&&account(t.walletAccountId))return " · "+clean(name(t.walletAccountId));
+  if(t?.type==="expense"&&t.bucket==="project")return " · 实际付款渠道待核对";
+  return "";
+}
 function txHtml(t){
   if(t.type==="wallet_transfer")return '<div class="item"><div class="txRow"><div class="txLeft"><div class="name">支付渠道互转 · '+clean(name(t.fromAccountId))+' → '+clean(name(t.toAccountId))+
     '</div><div class="meta">'+clean(t.date)+(round(t.ordinaryAmount)>0?" · 其中普通储蓄 "+money(t.ordinaryAmount):"")+
