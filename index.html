@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-199";
+  const build="10-200";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -3744,7 +3744,7 @@ button,[role="button"],summary{touch-action:manipulation}
 </div></div>
 <div class="toast" id="toast"></div>
 
-<script src="./wallet-accounts.js?v=10-199"></script>
+<script src="./wallet-accounts.js?v=10-200"></script>
 <script>
 const KEY="safespend_cashflow_v73";
 const OLD_KEYS=["safespend_cashflow_v72","safespend_cashflow_v71","safespend_cashflow_v70","safespend_cashflow_v69","safespend_cashflow_v68","safespend_cashflow_v67","safespend_cashflow_v66","safespend_cashflow_v65","safespend_cashflow_v64","safespend_cashflow_v63","safespend_cashflow_v62","safespend_cashflow_v61","safespend_cashflow_v60","safespend_cashflow_v59","safespend_cashflow_v58","safespend_cashflow_v57","safespend_cashflow_v56","safespend_cashflow_v55","safespend_cashflow_v54","safespend_cashflow_v53","safespend_cashflow_v52","safespend_cashflow_v51","safespend_cashflow_v50","safespend_cashflow_v49","safespend_cashflow_v48","safespend_cashflow_v47","safespend_cashflow_v46","safespend_cashflow_v45","safespend_cashflow_v44","safespend_cashflow_v43","safespend_cashflow_v42","safespend_cashflow_v41","safespend_cashflow_v40","safespend_cashflow_v39","safespend_cashflow_v38","safespend_cashflow_v37","safespend_cashflow_v36","safespend_cashflow_v35","safespend_cashflow_v34","safespend_cashflow_v33","safespend_cashflow_v32","safespend_cashflow_v31","safespend_cashflow_v30","safespend_cashflow_v29","safespend_cashflow_v28","safespend_cashflow_v27","safespend_cashflow_v26","safespend_cashflow_v25","safespend_cashflow_v24","safespend_cashflow_v23","safespend_cashflow_v22","safespend_cashflow_v21","safespend_cashflow_v20","safespend_cashflow_v19","safespend_cashflow_v18","safespend_cashflow_v17","safespend_cashflow_v16","safespend_cashflow_v15","safespend_cashflow_v14","safespend_cashflow_v13","safespend_cashflow_v12","safespend_cashflow_v11","safespend_cashflow_v10","safespend_cashflow_v9","safespend_cashflow_v8","safespend_cashflow_v7","safespend_cashflow_v6","safespend_cashflow_v5","safespend_cashflow_v4","safespend_cashflow_v3","laiya_cashflow_pwa_v2"];
@@ -15071,6 +15071,12 @@ saveTxEdit.onclick=()=>{
       if(!refId)return msg("请选择对应项目");
     }
 
+    if(bucket==="project"){
+      const before=projectBalanceBeforeEdit(refId,t.id,date);
+      const error=projectPaymentChannelError(refId,date,amount,before,document.getElementById("wallet_edit")?.value||"",t.id);
+      if(error)return msg(error);
+    }
+
     if(t.projectBorrowTemporary){
       const loan=projectRepaymentTotals(t.refId,t.id);
       const remains=loan.borrowed+(projectBorrow&&document.getElementById("editExpenseBorrowDisposition").value==="temporary"&&refId===t.refId?amount:0);
@@ -15342,14 +15348,46 @@ function openSpendRead(){
   spendAmount.value="";
   spendNote.value="";
   wallet_spend.value=Wallets.account(S.settings.walletSpendDefault)?S.settings.walletSpendDefault:"";
+  delete wallet_spend.dataset.projectPaymentKey;
   spendDate.value=td();
   spendDate.max=td();
   refreshSpendRefs();
   syncDateDisplays(spendSheet);
   spendSheet.classList.add("show");
 }
+// Keep the logical project budget distinct from the physical payment account.
+function projectPaymentChannelError(pid,date,amount,projectAvailable,walletId,excludeId=""){
+  if(!Wallets.account(walletId))return "请选择专项实际付款渠道";
+  const need=Math.min(Math.max(0,N(amount)),Math.max(0,N(projectAvailable)));
+  if(need<=.005)return "";
+  const balances=window.projectSavingsPaymentBalances(pid,date,excludeId);
+  const held=N(balances[walletId]);
+  if(held+.005>=need)return "";
+  return "所选渠道仅存放该专项 "+M(held)+"，本次需核销 "+M(need)
+    +"。请先核对专项实际存放位置；如已跨渠道转存，请在储蓄页登记真实的专项转存后再付款。";
+}
+function syncProjectPaymentChannel(pid,date){
+  const el=document.getElementById("wallet_spend");
+  if(!el)return "";
+  const key=pid?pid+"|"+date:"";
+  if(!key){
+    if(el.dataset.projectPaymentKey)el.value=Wallets.account(S.settings.walletSpendDefault)?S.settings.walletSpendDefault:"";
+    delete el.dataset.projectPaymentKey;
+    return "";
+  }
+  const balances=shortFormRead(spendSheet,date,"projectWallet:"+pid,()=>window.projectSavingsPaymentBalances(pid,date));
+  const choices=Object.entries(balances).filter(([id,n])=>Wallets.account(id)&&N(n)>.005).sort((a,b)=>b[1]-a[1]);
+  if(el.dataset.projectPaymentKey!==key){
+    el.dataset.projectPaymentKey=key;
+    if(!choices.some(([id])=>id===el.value))el.value=choices[0]?.[0]||"";
+  }
+  return "；所选渠道专项预留 "+M(N(balances[el.value]));
+}
 function refreshProjectOverrunUI(){return readView(()=>refreshProjectOverrunUIRead());}
 function refreshProjectOverrunUIRead(){
+  const pid=spendBucket.value==="project"?spendRef.value
+    :spendBucket.value==="safe"&&spendPaymentMode.value==="borrow"?spendBorrowProject.value:"";
+  const walletHint=syncProjectPaymentChannel(pid,spendDate.value||td());
   if(spendBucket.value==="saving"){
     const accountId=selectedSpendShortAccount();
     const walletField=document.getElementById("wallet_spend")?.closest(".walletField");
@@ -15373,6 +15411,7 @@ function refreshProjectOverrunUIRead(){
     spendHint.textContent=amount>available
       ?`${p.name} 可挪用 ${M(available)}，不足以支付本次 ${M(amount)}。`
       :`从「${p.name}」挪用 ${M(amount)}；这笔记为日常消费，并扣减专项余额。${spendBorrowDisposition.value==="temporary"?" 将留下待补回记录。":" 不产生待补回记录。"}`;
+    spendHint.textContent+=walletHint;
     return;
   }
   if(spendBucket.value!=="project"){
@@ -15399,6 +15438,7 @@ function refreshProjectOverrunUIRead(){
   }else{
     spendHint.textContent=`该专项当前可用 ${M(available)}`;
   }
+  spendHint.textContent+=walletHint;
 }
 
 function selectedSpendShortAccount(){
@@ -15456,7 +15496,11 @@ function refreshSpendRefsRead(){
   const walletField=document.getElementById("wallet_spend")?.closest(".walletField");
   if(walletField)walletField.style.display=selectedSpendShortAccount()?"none":"";
   if(t==="project"||t==="saving"||borrow)refreshProjectOverrunUI();
+  else syncProjectPaymentChannel("",spendDay);
 }
+document.getElementById("wallet_spend")?.addEventListener("change",()=>{
+  if(spendBucket.value==="project"||spendPaymentMode.value==="borrow")refreshProjectOverrunUI();
+});
 spendBucket.onchange=refreshSpendRefs;
 spendPaymentMode.addEventListener("change",refreshSpendRefs);
 spendBorrowProject.addEventListener("change",refreshProjectOverrunUI);
@@ -15523,6 +15567,10 @@ function saveSpendNow(){
   if(projectBorrow){
     if(!p)return msg("请选择有效的挪用专项");
     if(amount>available+0.005)return msg(`「${p.name}」当前可挪用 ${M(available)}，请调整金额`);
+  }
+  if(bucket==="project"){
+    const error=projectPaymentChannelError(refId,spendDateValue,amount,available,document.getElementById("wallet_spend")?.value||"");
+    if(error)return msg(error);
   }
 
   if(bucket==="saving"&&shortId){
@@ -16128,7 +16176,7 @@ activateMainTab("now");
 <script src="./credit.js?v=10-195"></script>
 <script src="./project-transfer.js?v=10-198"></script>
 <script src="./project-wallet.js?v=10-154"></script>
-<script src="./project-savings.js?v=10-198"></script>
+<script src="./project-savings.js?v=10-200"></script>
 <script src="./aa.js"></script>
 <script>
 // Paint the shell first. Reconcile and paint the current ledger on the next turn.
