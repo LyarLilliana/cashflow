@@ -1,10 +1,10 @@
-const BUILD = "10-200";
-const CACHE = "safespend-v10-200-project-payment-channel";
+const BUILD = "10-201";
+const CACHE = "safespend-v10-201-variable-payment-source";
 const ASSETS = [
   "./credit.js?v=10-195",
   "./project-transfer.js?v=10-198",
   "./project-wallet.js?v=10-154",
-  "./project-savings.js?v=10-200",
+  "./project-savings.js?v=10-201",
   "./wallet-accounts.js?v=10-200",
   "./aa.js",
   "./manifest.webmanifest",
