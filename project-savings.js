@@ -70,10 +70,16 @@ function allocate(pool,owner,id,amount){
   const row=pool[owner]||(pool[owner]={});
   row[id]=R((row[id]||0)+n);
 }
-function consume(pool,owner,id,amount){
+function consume(pool,owner,id,amount,walletId=""){
   const row=pool[owner]||(pool[owner]={});
   let remaining=Math.max(0,R(amount)),taken=0;
-  const choices=id?[id,...Object.keys(row).filter(x=>x!==id)]:Object.keys(row);
+  // A recorded payment must consume the earmark on its physical channel first.
+  // Preserve the legacy fallback for unresolved historical entries; new payments
+  // are validated against channel-specific reserves before they are recorded.
+  const all=id?[id,...Object.keys(row).filter(x=>x!==id)]:Object.keys(row);
+  const choices=Wallets.account(walletId)
+    ?[...all.filter(x=>account(x)?.walletAccountId===walletId),...all.filter(x=>account(x)?.walletAccountId!==walletId)]
+    :all;
   for(const a of choices){
     if(remaining<=.005)break;
     const current=Math.max(0,R(row[a]));
@@ -117,9 +123,9 @@ function snapshot(asOf=td()){
     }else if(t.type==="project_settlement"&&t.projectId){
       consume(funds,t.projectId,t.fromVariableAccountId,amount);
     }else if(t.type==="expense"&&t.bucket==="project"&&t.refId&&!t.projectBorrow){
-      consume(funds,t.refId,t.holdingVariableAccountId,amount);
+      consume(funds,t.refId,t.holdingVariableAccountId,amount,t.walletAccountId);
     }else if(t.type==="expense"&&t.projectBorrow&&t.refId){
-      consume(funds,t.refId,t.holdingVariableAccountId,amount);
+      consume(funds,t.refId,t.holdingVariableAccountId,amount,t.walletAccountId);
     }else if(t.type==="expense"&&t.personalPlannedExpenseId){
       consume(light,t.personalPlannedExpenseId,t.holdingVariableAccountId,amount);
     }
@@ -156,6 +162,26 @@ function snapshot(asOf=td()){
   }));
   return {funds,light,totals,byAccount};
 }
+// For historical edits use the same before-transaction cutoff as the budget
+// engine. For new entries include existing movements through the payment date.
+window.projectSavingsPaymentBalances=startupMemo(function(pid,asOf=td(),excludeId=""){
+  const original=S.tx;
+  if(excludeId){
+    const target=original.find(t=>t.id===excludeId);
+    const stamp=target?txStamp(target):Infinity;
+    S.tx=original.filter(t=>t.id!==excludeId&&(t.date<asOf||
+      (t.date===asOf&&(t.type==="income"||txStamp(t)<stamp))));
+  }
+  try{
+    const row=snapshot(asOf).funds[pid]||{}, result={};
+    for(const [id,amount] of Object.entries(row)){
+      const wid=account(id)?.walletAccountId||"";
+      if(!Wallets.account(wid)||R(amount)<=.005)continue;
+      result[wid]=R((result[wid]||0)+R(amount));
+    }
+    return result;
+  }finally{S.tx=original;}
+},true);
 // The wallet ledger uses this same dated snapshot for balances, calibration,
 // selectors and validation. Archived accounts do not contribute to current funds.
 window.projectSavingsReservedByWallet=startupMemo(function(asOf=td()){
