@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-201";
+  const build="10-202";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -8237,7 +8237,7 @@ function txHtml(t,del=false,edit=false,effects=null){
     const settlementMeta=t.autoSettled
       ?`${t.coveredDate||t.date} · 今日预留 ${M(t.allowance)}${batchMeta}${autoMeta}`
       :`${t.coveredDate||t.date} · 今日预留 ${M(t.allowance)} · 合计 ${M(actual)}${batchMeta}`;
-    return `<div class="item"><div class="txRow"><div class="txLeft"><div class="name">${title}</div><div class="meta">${settlementMeta}${livingLinkedPayment(t)?` · ${esc(shortSavingsAccountLabel(livingLinkedPayment(t).shortAccountId))} 支付 ${M(livingSettlementShortPaid(t))}`:Wallets.inlineTag(t)}</div></div><div class="txRight"><div class="txAmount ${release<0?"neg":release>0?"pos":"txMuted"}">${release>0?"+":""}${M(release)}</div>${txButtons(t,del,edit)}</div></div></div>`;
+    return `<div class="item"><div class="txRow"><div class="txLeft"><div class="name">${title}</div><div class="meta">${settlementMeta}${livingItemsMeta(t)}${livingLinkedPayment(t)?` · ${esc(shortSavingsAccountLabel(livingLinkedPayment(t).shortAccountId))} 支付 ${M(livingSettlementShortPaid(t))}`:Wallets.inlineTag(t)}</div></div><div class="txRight"><div class="txAmount ${release<0?"neg":release>0?"pos":"txMuted"}">${release>0?"+":""}${M(release)}</div>${txButtons(t,del,edit)}</div></div></div>`;
   }
   if(t.type==="living_batch"){
     const coverage=livingBatchCoverage(t);
@@ -13086,6 +13086,90 @@ function applyLivingPayment(t,prefix,manual,date){
   invalidateCalculationScope();
   return "";
 }
+
+/* Daily living line items are detail of one settlement, never independent debits. */
+function livingItemCents(value){
+  const n=Number(value);
+  return Number.isFinite(n)&&n>0?Math.round(n*100):0;
+}
+function livingItemRows(t){
+  const total=livingItemCents(t?livingSettlementManualActual(t):0);
+  const stored=Array.isArray(t?.livingItems)?t.livingItems.filter(x=>x&&livingItemCents(x.amount)>0).map(x=>({note:String(x.note||""),amount:livingItemCents(x.amount)/100})):[];
+  if(stored.length&&stored.reduce((n,x)=>n+livingItemCents(x.amount),0)===total)return stored;
+  return total?[{note:"原有支出合计",amount:total/100}]:[];
+}
+function readLivingItems(amountId){
+  const root=document.getElementById(amountId+"Items");
+  if(!root||root.hidden)return null;
+  const rows=[];
+  for(const row of root.querySelectorAll("[data-living-item]")){
+    const field=row.querySelector("[data-item-amount]");
+    const raw=field.value.trim();
+    if(field.validity.badInput||(raw&&(!Number.isFinite(Number(raw))||Number(raw)<0||Math.abs(Number(raw)*100-Math.round(Number(raw)*100))>0.00001)))return null;
+    const cents=livingItemCents(raw);
+    if(cents>0)rows.push({note:row.querySelector("[data-item-note]").value.trim(),amount:cents/100});
+  }
+  return rows;
+}
+function mountLivingItems(amountId,t,enabled=true){
+  const total=document.getElementById(amountId);
+  if(!total)return;
+  const id=amountId+"Items";
+  let root=document.getElementById(id);
+  if(!root){
+    root=document.createElement("div");
+    root.id=id;
+    total.parentNode.insertBefore(root,total.parentNode.firstChild);
+  }
+  root.hidden=!enabled;
+  total.readOnly=enabled;
+  const label=total.parentNode.querySelector("label:not([data-item-label])");
+  if(label)label.textContent=enabled?"额外消费合计":"今天另外用于基础生活的金额";
+  root.replaceChildren();
+  if(!enabled)return;
+  const heading=document.createElement("div");
+  heading.className="name";
+  heading.textContent="消费明细";
+  const list=document.createElement("div");
+  list.style.cssText="display:grid;gap:7px;margin:8px 0";
+  const add=document.createElement("button");
+  add.type="button";add.className="ghost";add.textContent="+ 添加消费项目";
+  add.style.cssText="width:100%;margin-bottom:7px";
+  const hint=document.createElement("div");
+  hint.className="meta";
+  hint.style.marginBottom="10px";
+  hint.textContent="本次明细使用下方同一支付来源；已单独记账或多日分摊的消费无需再次添加。";
+  root.append(heading,list,add,hint);
+  const refresh=()=>{
+    const rows=readLivingItems(amountId);
+    if(!rows){hint.textContent="请输入非负、最多两位小数的金额。";return;}
+    hint.textContent="本次明细使用下方同一支付来源；已单独记账或多日分摊的消费无需再次添加。";
+    total.value=(rows.reduce((n,x)=>n+livingItemCents(x.amount),0)/100).toFixed(2);
+    total.dispatchEvent(new Event("input",{bubbles:true}));
+  };
+  const append=(item={},focus=false)=>{
+    const row=document.createElement("div");
+    row.dataset.livingItem="1";
+    row.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,94px) 34px;gap:6px;align-items:center";
+    const note=document.createElement("input");note.type="text";note.placeholder="项目（可选）";note.maxLength=80;note.dataset.itemNote="1";note.setAttribute("aria-label","消费项目");note.value=item.note||"";
+    const amount=document.createElement("input");amount.type="number";amount.inputMode="decimal";amount.min="0";amount.step="0.01";amount.placeholder="金额";amount.dataset.itemAmount="1";amount.setAttribute("aria-label","消费金额");amount.value=item.amount??"";
+    note.style.minWidth=amount.style.minWidth="0";
+    const remove=document.createElement("button");remove.type="button";remove.className="ghost";remove.textContent="×";remove.setAttribute("aria-label","删除消费项目");remove.style.cssText="padding:4px;min-width:0";
+    amount.addEventListener("input",refresh);
+    remove.onclick=()=>{row.remove();if(!list.children.length)append();refresh();};
+    row.append(note,amount,remove);list.appendChild(row);
+    if(focus)amount.focus();
+  };
+  const items=livingItemRows(t);
+  if(items.length)items.forEach(item=>append(item));else append();
+  add.onclick=()=>append({},true);
+  refresh();
+}
+function livingItemsMeta(t){
+  if(!Array.isArray(t?.livingItems)||!t.livingItems.length)return "";
+  return " · 明细 "+livingItemRows(t).map(x=>esc(x.note||"消费")+" "+M(x.amount)).join("；");
+}
+
 function openLivingSettlement(){return readView(()=>openLivingSettlementRead());}
 function openLivingSettlementRead(){
   const info=dailyLivingBudgetInfo(td());
@@ -13111,6 +13195,7 @@ function openLivingSettlementRead(){
 
     livingActualSpent.value=0;
     livingActualSpent.disabled=true;
+    mountLivingItems("livingActualSpent",null,false);
     document.getElementById("livingPayFields").hidden=true;
     saveLivingSettlement.disabled=true;
     saveLivingSettlement.textContent="等待收入到账";
@@ -13157,6 +13242,7 @@ function openLivingSettlementRead(){
     ?`${td()} · 已结算，可重新修改 · 原始预留 ${M(allowance)}${sourceText?" · 已扣 "+sourceText:""}`
     :`${td()} · 原始预留 ${M(allowance)}${sourceText?" · 已扣 "+sourceText:""}`;
   livingPayFieldSetup("living",existing,td(),"livingActualSpent","wallet_living",recalcLivingSettlement);
+  mountLivingItems("livingActualSpent",existing);
   showLivingPanel("today");
   livingSheet.classList.add("show");
 }
@@ -13202,7 +13288,9 @@ saveLivingSettlement.onclick=()=>{
   const existing=livingSettlementForDate(td());
   if((!info.covered||info.allowance<=0)&&!existing)return msg("今天没有基础生活预留");
 
-  const manual=Math.max(0,N(livingActualSpent.value));
+  const items=readLivingItems("livingActualSpent");
+  if(!items)return msg("请核对消费明细金额");
+  const manual=items.reduce((n,x)=>n+livingItemCents(x.amount),0)/100;
   const batch=livingBatchShareForDate(td());
   const actual=manual+batch;
   const allowance=N(existing?.allowance||info.allowance);
@@ -13216,6 +13304,7 @@ saveLivingSettlement.onclick=()=>{
 
   if(existing){
     existing.manualActualSpent=manual;
+    existing.livingItems=items;
     existing.walletAccountId=paymentWallet;
     existing.actualSpent=actual;
     existing.allowance=allowance;
@@ -13230,6 +13319,7 @@ saveLivingSettlement.onclick=()=>{
       sourceIncomeId:info.incomeId,
       allowance,
       manualActualSpent:manual,
+      livingItems:items,
       actualSpent:actual,
       walletAccountId:paymentWallet
     });
@@ -13323,7 +13413,7 @@ function renderPastLivingSettlements(){
             <span class="pastLivingDate">${date}</span>
             ${status}
           </div>
-          <div class="pastLivingMeta">预留 ${M(t.allowance)} · 已用 ${M(actual)}${batchMeta}${dailyMeta}${shortMeta}${releaseMeta}</div>
+          <div class="pastLivingMeta">预留 ${M(t.allowance)} · 已用 ${M(actual)}${batchMeta}${dailyMeta}${shortMeta}${releaseMeta}${livingItemsMeta(t)}</div>
         </div>
         <div class="pastLivingSide">
           <div class="pastLivingActual" style="${actual>N(t.allowance)?"color:var(--danger)":""}">${livingDifferenceText(N(t.allowance)-actual)}</div>
@@ -14905,7 +14995,10 @@ function openTxEditRead(id){
 
   Wallets.injectEditor(t);
   if(t.type==="expense"&&document.getElementById("editExpenseBucket"))refreshExpenseEditFields(t);
-  if(t.type==="living_settlement")livingPayFieldSetup("editLiving",t,t.coveredDate||t.date,"editLivingActual","wallet_edit");
+  if(t.type==="living_settlement"){
+    livingPayFieldSetup("editLiving",t,t.coveredDate||t.date,"editLivingActual","wallet_edit");
+    mountLivingItems("editLivingActual",t);
+  }
   // The same clipped native-picker layer as the other iOS forms.
   enhanceDateInputs(editTxSheet);
   editTxSheet.classList.add("show");
@@ -15138,10 +15231,13 @@ saveTxEdit.onclick=()=>{
       t.projectOverrunSource="";
     }
   }else if(t.type==="living_settlement"){
-    const manual=Math.max(0,N(document.getElementById("editLivingActual").value));
+    const items=readLivingItems("editLivingActual");
+    if(!items)return msg("请核对消费明细金额");
+    const manual=items.reduce((n,x)=>n+livingItemCents(x.amount),0)/100;
     const error=applyLivingPayment(t,"editLiving",manual,t.coveredDate||t.date);
     if(error)return msg(error);
     t.manualActualSpent=manual;
+    t.livingItems=items;
     t.autoSettled=false;
     t.editedAt=Date.now();
     t.actualSpent=livingSettlementEffectiveActual(t);
