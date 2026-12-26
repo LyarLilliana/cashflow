@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-202";
+  const build="10-203";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -3744,7 +3744,7 @@ button,[role="button"],summary{touch-action:manipulation}
 </div></div>
 <div class="toast" id="toast"></div>
 
-<script src="./wallet-accounts.js?v=10-200"></script>
+<script src="./wallet-accounts.js?v=10-203"></script>
 <script>
 const KEY="safespend_cashflow_v73";
 const OLD_KEYS=["safespend_cashflow_v72","safespend_cashflow_v71","safespend_cashflow_v70","safespend_cashflow_v69","safespend_cashflow_v68","safespend_cashflow_v67","safespend_cashflow_v66","safespend_cashflow_v65","safespend_cashflow_v64","safespend_cashflow_v63","safespend_cashflow_v62","safespend_cashflow_v61","safespend_cashflow_v60","safespend_cashflow_v59","safespend_cashflow_v58","safespend_cashflow_v57","safespend_cashflow_v56","safespend_cashflow_v55","safespend_cashflow_v54","safespend_cashflow_v53","safespend_cashflow_v52","safespend_cashflow_v51","safespend_cashflow_v50","safespend_cashflow_v49","safespend_cashflow_v48","safespend_cashflow_v47","safespend_cashflow_v46","safespend_cashflow_v45","safespend_cashflow_v44","safespend_cashflow_v43","safespend_cashflow_v42","safespend_cashflow_v41","safespend_cashflow_v40","safespend_cashflow_v39","safespend_cashflow_v38","safespend_cashflow_v37","safespend_cashflow_v36","safespend_cashflow_v35","safespend_cashflow_v34","safespend_cashflow_v33","safespend_cashflow_v32","safespend_cashflow_v31","safespend_cashflow_v30","safespend_cashflow_v29","safespend_cashflow_v28","safespend_cashflow_v27","safespend_cashflow_v26","safespend_cashflow_v25","safespend_cashflow_v24","safespend_cashflow_v23","safespend_cashflow_v22","safespend_cashflow_v21","safespend_cashflow_v20","safespend_cashflow_v19","safespend_cashflow_v18","safespend_cashflow_v17","safespend_cashflow_v16","safespend_cashflow_v15","safespend_cashflow_v14","safespend_cashflow_v13","safespend_cashflow_v12","safespend_cashflow_v11","safespend_cashflow_v10","safespend_cashflow_v9","safespend_cashflow_v8","safespend_cashflow_v7","safespend_cashflow_v6","safespend_cashflow_v5","safespend_cashflow_v4","safespend_cashflow_v3","laiya_cashflow_pwa_v2"];
@@ -13022,7 +13022,7 @@ function livingPayFieldSetup(prefix,t,date,amountId,walletId,onChange){
   const accounts=activeShortAccounts().slice();
   if(old&&!accounts.some(a=>a.id===old.shortAccountId))
     accounts.push({id:old.shortAccountId,name:shortSavingsAccountLabel(old.shortAccountId)});
-  root.innerHTML='<label>实际支付来源</label><select id="'+prefix+'PaySource"><option value="">常规支付账户</option>'+
+  root.innerHTML='<label>支付方式</label><select id="'+prefix+'PaySource"><option value="">各消费项目分别选择常规账户</option>'+
     accounts.map(a=>'<option value="'+esc(a.id)+'">'+esc(a.name)+' · 短期储蓄</option>').join("")+
     '</select><div id="'+prefix+'PayLinkRow" style="margin-top:8px"><label>零钱通等储蓄付款流水</label><select id="'+prefix+'PayLink"></select><div class="note" id="'+prefix+'PayHint"></div></div>';
   const source=document.getElementById(prefix+"PaySource"),link=document.getElementById(prefix+"PayLink");
@@ -13039,7 +13039,8 @@ function livingPayFieldSetup(prefix,t,date,amountId,walletId,onChange){
     link.value=choices.some(x=>x.id===prev)?prev:(choices.length===1?choices[0].id:"__new__");
     document.getElementById(prefix+"PayLinkRow").style.display=source.value&&amount>0.005?"":"none";
     const w=document.getElementById(walletId)?.closest(".walletField");
-    if(w)w.style.display=!source.value?"":"none";
+    if(w){w.hidden=true;w.style.display="none";}
+    syncLivingItemSources(amountId);
     document.getElementById(prefix+"PayHint").textContent=link.value==="__new__"
       ?'确认后从所选储蓄账户扣除整笔金额，释放未使用的基础生活预留。'
       :'关联已有支出，本次结算只更新预算和分类，账户余额保持原状。';
@@ -13053,9 +13054,9 @@ function livingPayFieldSetup(prefix,t,date,amountId,walletId,onChange){
 function livingPaySource(prefix){return document.getElementById(prefix+"PaySource")?.value||"";}
 function applyLivingPayment(t,prefix,manual,date){
   const source=manual>0.005?livingPaySource(prefix):"";
-  const walletId=prefix==="editLiving"?"wallet_edit":"wallet_living";
-  if(manual>0.005&&!source&&!Wallets.account(document.getElementById(walletId)?.value))
-    return "请选择具体的常规付款账户";
+  const amountId=prefix==="editLiving"?"editLivingActual":"livingActualSpent";
+  if(manual>0.005&&!source&&!livingItemsHaveWallets(readLivingItems(amountId)))
+    return "请为每个消费项目选择实际付款账户";
   const selected=document.getElementById(prefix+"PayLink")?.value||"__new__";
   const old=livingLinkedPayment(t);
   const snapshot=S.tx;
@@ -13094,9 +13095,10 @@ function livingItemCents(value){
 }
 function livingItemRows(t){
   const total=livingItemCents(t?livingSettlementManualActual(t):0);
-  const stored=Array.isArray(t?.livingItems)?t.livingItems.filter(x=>x&&livingItemCents(x.amount)>0).map(x=>({note:String(x.note||""),amount:livingItemCents(x.amount)/100})):[];
+  const legacyWallet=t?.walletAccountId||"";
+  const stored=Array.isArray(t?.livingItems)?t.livingItems.filter(x=>x&&livingItemCents(x.amount)>0).map(x=>({note:String(x.note||""),amount:livingItemCents(x.amount)/100,walletAccountId:t.livingWalletSplit===true?String(x.walletAccountId||""):legacyWallet})):[];
   if(stored.length&&stored.reduce((n,x)=>n+livingItemCents(x.amount),0)===total)return stored;
-  return total?[{note:"原有支出合计",amount:total/100}]:[];
+  return total?[{note:"原有支出合计",amount:total/100,walletAccountId:legacyWallet}]:[];
 }
 function readLivingItems(amountId){
   const root=document.getElementById(amountId+"Items");
@@ -13107,9 +13109,25 @@ function readLivingItems(amountId){
     const raw=field.value.trim();
     if(field.validity.badInput||(raw&&(!Number.isFinite(Number(raw))||Number(raw)<0||Math.abs(Number(raw)*100-Math.round(Number(raw)*100))>0.00001)))return null;
     const cents=livingItemCents(raw);
-    if(cents>0)rows.push({note:row.querySelector("[data-item-note]").value.trim(),amount:cents/100});
+    if(cents>0)rows.push({note:row.querySelector("[data-item-note]").value.trim(),amount:cents/100,walletAccountId:row.querySelector("[data-item-wallet]")?.value||""});
   }
   return rows;
+}
+function livingItemsHaveWallets(items){
+  return Array.isArray(items)&&items.every(x=>Wallets.account(x.walletAccountId));
+}
+function livingItemsPrefix(amountId){
+  return amountId==="editLivingActual"?"editLiving":"living";
+}
+function syncLivingItemSources(amountId){
+  const root=document.getElementById(amountId+"Items");
+  if(!root)return;
+  const short=!!livingPaySource(livingItemsPrefix(amountId));
+  root.querySelectorAll("[data-item-wallet]").forEach(el=>{
+    el.hidden=short;el.disabled=short;el.style.display=short?"none":"";
+  });
+  const hint=root.querySelector("[data-living-hint]");
+  if(hint)hint.textContent=short?"整笔由下方短期储蓄账户支付；已单独记账的消费无需重复添加。":"每项选择实际付款渠道；已单独记账或多日分摊的消费无需再次添加。";
 }
 function mountLivingItems(amountId,t,enabled=true){
   const total=document.getElementById(amountId);
@@ -13138,26 +13156,33 @@ function mountLivingItems(amountId,t,enabled=true){
   const hint=document.createElement("div");
   hint.className="meta";
   hint.style.marginBottom="10px";
-  hint.textContent="本次明细使用下方同一支付来源；已单独记账或多日分摊的消费无需再次添加。";
+  hint.dataset.livingHint="1";
   root.append(heading,list,add,hint);
+  const walletOptions='<option value="">付款渠道</option>'+(S.paymentAccounts||[]).map(a=>'<option value="'+esc(a.id)+'">'+esc(a.name)+'</option>').join("");
   const refresh=()=>{
     const rows=readLivingItems(amountId);
     if(!rows){hint.textContent="请输入非负、最多两位小数的金额。";return;}
-    hint.textContent="本次明细使用下方同一支付来源；已单独记账或多日分摊的消费无需再次添加。";
+    syncLivingItemSources(amountId);
     total.value=(rows.reduce((n,x)=>n+livingItemCents(x.amount),0)/100).toFixed(2);
     total.dispatchEvent(new Event("input",{bubbles:true}));
   };
   const append=(item={},focus=false)=>{
     const row=document.createElement("div");
     row.dataset.livingItem="1";
-    row.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,94px) 34px;gap:6px;align-items:center";
+    row.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,94px) 34px;gap:6px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)";
     const note=document.createElement("input");note.type="text";note.placeholder="项目（可选）";note.maxLength=80;note.dataset.itemNote="1";note.setAttribute("aria-label","消费项目");note.value=item.note||"";
     const amount=document.createElement("input");amount.type="number";amount.inputMode="decimal";amount.min="0";amount.step="0.01";amount.placeholder="金额";amount.dataset.itemAmount="1";amount.setAttribute("aria-label","消费金额");amount.value=item.amount??"";
     note.style.minWidth=amount.style.minWidth="0";
     const remove=document.createElement("button");remove.type="button";remove.className="ghost";remove.textContent="×";remove.setAttribute("aria-label","删除消费项目");remove.style.cssText="padding:4px;min-width:0";
+    const wallet=document.createElement("select");wallet.dataset.itemWallet="1";wallet.setAttribute("aria-label","实际付款渠道");wallet.innerHTML=walletOptions;
+    wallet.style.cssText="grid-column:1/-1;min-width:0";
+    const preferred=item.walletAccountId!==undefined?item.walletAccountId:(Wallets.account(S.settings.walletSpendDefault)?S.settings.walletSpendDefault:"");
+    wallet.value=Wallets.account(preferred)?preferred:"";
+    wallet.addEventListener("change",refresh);
     amount.addEventListener("input",refresh);
     remove.onclick=()=>{row.remove();if(!list.children.length)append();refresh();};
-    row.append(note,amount,remove);list.appendChild(row);
+    row.append(note,amount,remove,wallet);list.appendChild(row);
+    syncLivingItemSources(amountId);
     if(focus)amount.focus();
   };
   const items=livingItemRows(t);
@@ -13167,7 +13192,7 @@ function mountLivingItems(amountId,t,enabled=true){
 }
 function livingItemsMeta(t){
   if(!Array.isArray(t?.livingItems)||!t.livingItems.length)return "";
-  return " · 明细 "+livingItemRows(t).map(x=>esc(x.note||"消费")+" "+M(x.amount)).join("；");
+  return " · 明细 "+livingItemRows(t).map(x=>esc(x.note||"消费")+" "+M(x.amount)+(t.livingWalletSplit===true?"（"+esc(Wallets.account(x.walletAccountId)?.name||"渠道待核对")+"）":"")).join("；");
 }
 
 function openLivingSettlement(){return readView(()=>openLivingSettlementRead());}
@@ -13259,7 +13284,7 @@ function recalcLivingSettlementRead(){
   const paymentSelect=document.getElementById("wallet_living");
   const paymentRow=paymentSelect?.closest(".walletField");
   const shortPaid=livingPaySource("living")?manual:0;
-  if(paymentRow)paymentRow.style.display=livingPaySource("living")?"none":"";
+  if(paymentRow){paymentRow.hidden=true;paymentRow.style.display="none";}
   const {dailyDraw,net:release}=livingSettlementPreviewForDate(td(),allowance,manual,shortPaid);
 
   paintLivingDifference("livingAllowanceLabel","livingAllowance",livingDisplayDifference(td()),"今日基础生活");
@@ -13296,16 +13321,18 @@ saveLivingSettlement.onclick=()=>{
   const allowance=N(existing?.allowance||info.allowance);
   const release=livingSettlementPreviewForDate(td(),allowance,manual,livingPaySource("living")?manual:0).net;
   // The distributed batches already debited their payment channels on purchase.
-  if(manual>0.005&&!livingPaySource("living")&&!Wallets.account(document.getElementById("wallet_living")?.value))return msg("请选择具体的常规付款账户");
-  const paymentWallet=manual>0.005&&!livingPaySource("living")?Wallets.selected("living"):"";
+  const walletSplit=!livingPaySource("living");
+  if(walletSplit&&!livingItemsHaveWallets(items))return msg("请为每个消费项目选择实际付款账户");
+  const savedItems=walletSplit?items:items.map(({note,amount})=>({note,amount}));
   const settlement=existing||{id:"ls"+Date.now()};
   const error=applyLivingPayment(settlement,"living",manual,td());
   if(error)return msg(error);
 
   if(existing){
     existing.manualActualSpent=manual;
-    existing.livingItems=items;
-    existing.walletAccountId=paymentWallet;
+    existing.livingItems=savedItems;
+    existing.livingWalletSplit=walletSplit;
+    existing.walletAccountId="";
     existing.actualSpent=actual;
     existing.allowance=allowance;
     existing.autoSettled=false;
@@ -13319,9 +13346,10 @@ saveLivingSettlement.onclick=()=>{
       sourceIncomeId:info.incomeId,
       allowance,
       manualActualSpent:manual,
-      livingItems:items,
+      livingItems:savedItems,
+      livingWalletSplit:walletSplit,
       actualSpent:actual,
-      walletAccountId:paymentWallet
+      walletAccountId:""
     });
   }
 
@@ -15237,7 +15265,9 @@ saveTxEdit.onclick=()=>{
     const error=applyLivingPayment(t,"editLiving",manual,t.coveredDate||t.date);
     if(error)return msg(error);
     t.manualActualSpent=manual;
-    t.livingItems=items;
+    t.livingWalletSplit=!livingPaySource("editLiving");
+    t.livingItems=t.livingWalletSplit?items:items.map(({note,amount})=>({note,amount}));
+    t.walletAccountId="";
     t.autoSettled=false;
     t.editedAt=Date.now();
     t.actualSpent=livingSettlementEffectiveActual(t);
@@ -15384,7 +15414,7 @@ saveTxEdit.onclick=()=>{
   }
 
   if(["income","expense","living_batch","living_settlement"].includes(t.type)){
-    if(t.type==="living_settlement"&&(t.livingShortSpendId||livingSettlementManualActual(t)<=0.005))t.walletAccountId="";
+    if(t.type==="living_settlement"&&(t.livingWalletSplit===true||t.livingShortSpendId||livingSettlementManualActual(t)<=0.005))t.walletAccountId="";
     else Wallets.editSelected(t);
   }
   if(incomeOriginal&& !projectIncomeHoldingSync(t)){
