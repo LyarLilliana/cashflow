@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-204";
+  const build="10-205";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -13177,10 +13177,10 @@ function mountLivingItems(amountId,t,enabled=true){
     row.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,70px) minmax(0,82px) 32px;gap:5px;align-items:center;padding:3px 0;min-width:0";
     const note=document.createElement("input");note.type="text";note.placeholder="项目";note.maxLength=80;note.dataset.itemNote="1";note.setAttribute("aria-label","消费项目");note.value=item.note||"";
     const amount=document.createElement("input");amount.type="number";amount.inputMode="decimal";amount.min="0";amount.step="0.01";amount.placeholder="金额";amount.dataset.itemAmount="1";amount.setAttribute("aria-label","消费金额");amount.value=item.amount??"";
-    note.style.cssText=amount.style.cssText="width:100%;min-width:0;height:40px;box-sizing:border-box;padding:8px 7px;font-size:16px;border-radius:10px";
-    const remove=document.createElement("button");remove.type="button";remove.className="ghost";remove.textContent="×";remove.setAttribute("aria-label","删除消费项目");remove.style.cssText="padding:0;min-width:0;width:32px;height:40px;min-height:40px;border-radius:10px;font-size:18px";
+    note.style.cssText=amount.style.cssText="width:100%;min-width:0;height:44px;min-height:44px;max-height:44px;box-sizing:border-box;padding:0 7px;font-size:16px;line-height:20px;border-radius:10px;margin:0;align-self:center";
+    const remove=document.createElement("button");remove.type="button";remove.className="ghost";remove.textContent="×";remove.setAttribute("aria-label","删除消费项目");remove.style.cssText="padding:0;min-width:0;width:32px;height:44px;min-height:44px;max-height:44px;box-sizing:border-box;border-radius:10px;font-size:18px;line-height:20px;margin:0;display:flex;align-items:center;justify-content:center;align-self:center";
     const wallet=document.createElement("select");wallet.dataset.itemWallet="1";wallet.setAttribute("aria-label","实际付款渠道");wallet.innerHTML=walletOptions;
-    wallet.style.cssText="min-width:0;width:100%;height:40px;box-sizing:border-box;padding:6px 3px;font-size:16px;border-radius:10px;text-overflow:ellipsis";
+    wallet.style.cssText="min-width:0;width:100%;height:44px;min-height:44px;max-height:44px;box-sizing:border-box;padding:0 3px;font-size:16px;line-height:20px;border-radius:10px;text-overflow:ellipsis;margin:0;align-self:center";
     const preferred=item.walletAccountId!==undefined?item.walletAccountId:(Wallets.account(S.settings.walletSpendDefault)?S.settings.walletSpendDefault:"");
     wallet.value=Wallets.account(preferred)?preferred:"";
     wallet.addEventListener("change",refresh);
