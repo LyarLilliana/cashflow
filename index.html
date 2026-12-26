@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-203";
+  const build="10-204";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -13125,6 +13125,8 @@ function syncLivingItemSources(amountId){
   const short=!!livingPaySource(livingItemsPrefix(amountId));
   root.querySelectorAll("[data-item-wallet]").forEach(el=>{
     el.hidden=short;el.disabled=short;el.style.display=short?"none":"";
+    const row=el.closest("[data-living-item]");
+    if(row)row.style.gridTemplateColumns=short?"minmax(0,1fr) minmax(0,76px) 32px":"minmax(0,1fr) minmax(0,70px) minmax(0,82px) 32px";
   });
   const hint=root.querySelector("[data-living-hint]");
   if(hint)hint.textContent=short?"整笔由下方短期储蓄账户支付；已单独记账的消费无需重复添加。":"每项选择实际付款渠道；已单独记账或多日分摊的消费无需再次添加。";
@@ -13149,7 +13151,7 @@ function mountLivingItems(amountId,t,enabled=true){
   heading.className="name";
   heading.textContent="消费明细";
   const list=document.createElement("div");
-  list.style.cssText="display:grid;gap:7px;margin:8px 0";
+  list.style.cssText="display:grid;gap:4px;margin:8px 0";
   const add=document.createElement("button");
   add.type="button";add.className="ghost";add.textContent="+ 添加消费项目";
   add.style.cssText="width:100%;margin-bottom:7px";
@@ -13158,7 +13160,10 @@ function mountLivingItems(amountId,t,enabled=true){
   hint.style.marginBottom="10px";
   hint.dataset.livingHint="1";
   root.append(heading,list,add,hint);
-  const walletOptions='<option value="">付款渠道</option>'+(S.paymentAccounts||[]).map(a=>'<option value="'+esc(a.id)+'">'+esc(a.name)+'</option>').join("");
+  const walletOptions='<option value="">渠道</option>'+(S.paymentAccounts||[]).map(a=>{
+    const shortName=a.id==="wallet_alipay"&&a.name==="支付宝余额宝"?"支付宝":a.name;
+    return '<option value="'+esc(a.id)+'" title="'+esc(a.name)+'">'+esc(shortName)+'</option>';
+  }).join("");
   const refresh=()=>{
     const rows=readLivingItems(amountId);
     if(!rows){hint.textContent="请输入非负、最多两位小数的金额。";return;}
@@ -13169,19 +13174,19 @@ function mountLivingItems(amountId,t,enabled=true){
   const append=(item={},focus=false)=>{
     const row=document.createElement("div");
     row.dataset.livingItem="1";
-    row.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,94px) 34px;gap:6px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)";
-    const note=document.createElement("input");note.type="text";note.placeholder="项目（可选）";note.maxLength=80;note.dataset.itemNote="1";note.setAttribute("aria-label","消费项目");note.value=item.note||"";
+    row.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,70px) minmax(0,82px) 32px;gap:5px;align-items:center;padding:3px 0;min-width:0";
+    const note=document.createElement("input");note.type="text";note.placeholder="项目";note.maxLength=80;note.dataset.itemNote="1";note.setAttribute("aria-label","消费项目");note.value=item.note||"";
     const amount=document.createElement("input");amount.type="number";amount.inputMode="decimal";amount.min="0";amount.step="0.01";amount.placeholder="金额";amount.dataset.itemAmount="1";amount.setAttribute("aria-label","消费金额");amount.value=item.amount??"";
-    note.style.minWidth=amount.style.minWidth="0";
-    const remove=document.createElement("button");remove.type="button";remove.className="ghost";remove.textContent="×";remove.setAttribute("aria-label","删除消费项目");remove.style.cssText="padding:4px;min-width:0";
+    note.style.cssText=amount.style.cssText="width:100%;min-width:0;height:40px;box-sizing:border-box;padding:8px 7px;font-size:16px;border-radius:10px";
+    const remove=document.createElement("button");remove.type="button";remove.className="ghost";remove.textContent="×";remove.setAttribute("aria-label","删除消费项目");remove.style.cssText="padding:0;min-width:0;width:32px;height:40px;min-height:40px;border-radius:10px;font-size:18px";
     const wallet=document.createElement("select");wallet.dataset.itemWallet="1";wallet.setAttribute("aria-label","实际付款渠道");wallet.innerHTML=walletOptions;
-    wallet.style.cssText="grid-column:1/-1;min-width:0";
+    wallet.style.cssText="min-width:0;width:100%;height:40px;box-sizing:border-box;padding:6px 3px;font-size:16px;border-radius:10px;text-overflow:ellipsis";
     const preferred=item.walletAccountId!==undefined?item.walletAccountId:(Wallets.account(S.settings.walletSpendDefault)?S.settings.walletSpendDefault:"");
     wallet.value=Wallets.account(preferred)?preferred:"";
     wallet.addEventListener("change",refresh);
     amount.addEventListener("input",refresh);
     remove.onclick=()=>{row.remove();if(!list.children.length)append();refresh();};
-    row.append(note,amount,remove,wallet);list.appendChild(row);
+    row.append(note,amount,wallet,remove);list.appendChild(row);
     syncLivingItemSources(amountId);
     if(focus)amount.focus();
   };
