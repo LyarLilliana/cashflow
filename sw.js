@@ -1,5 +1,5 @@
-const BUILD = "10-204";
-const CACHE = "safespend-v10-204-compact-living-rows";
+const BUILD = "10-205";
+const CACHE = "safespend-v10-205-aligned-living-controls";
 const ASSETS = [
   "./credit.js?v=10-195",
   "./project-transfer.js?v=10-198",
