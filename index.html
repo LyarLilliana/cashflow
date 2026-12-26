@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-207";
+  const build="10-208";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -2631,7 +2631,7 @@ button,[role="button"],summary{touch-action:manipulation}
 
     <div class="section">
       <div class="sectionTitle">下一笔周期收入</div>
-      <div class="card" id="nextIncomeBox"></div>
+      <div class="card" id="nextIncomeBox" tabindex="0" role="button" aria-label="下一笔周期收入，长按选择跳过" style="-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;touch-action:pan-y"></div>
     </div>
 
     <div class="section">
@@ -3441,8 +3441,8 @@ button,[role="button"],summary{touch-action:manipulation}
     <div class="subCard">
       <div class="row">
         <div>
-          <div class="name">当前零花钱</div>
-          <div class="meta">转出后这部分不再作为可自由支出金额</div>
+          <div class="name" id="transferPocketCurrentLabel">当前零花钱</div>
+          <div class="meta" id="transferPocketCycleMeta">按主页所选收入周期核算</div>
         </div>
         <div class="amount" id="transferPocketNow">¥0</div>
       </div>
@@ -5583,6 +5583,53 @@ function nextRecurringIncome(excludeId=""){
   const arr=activeRecurringIncomePlans().filter(p=>p.id!==excludeId).sort((a,b)=>a.nextDate.localeCompare(b.nextDate));
   return arr[0]||null;
 }
+// Skip exactly the next occurrence, with no monetary posting.
+function skipNextRecurringIncome(planId,scheduledDate){
+  const plan=nextRecurringIncome();
+  if(!plan||plan.id!==planId||plan.nextDate!==scheduledDate)return msg("收入计划已更新，请重新选择");
+  const next=nextAfter(scheduledDate,plan.freq);
+  if(!next||next<=scheduledDate)return msg("无法计算下一次收入日期");
+  if(!confirm("跳过「"+plan.name+"」"+scheduledDate+" 的计划收入 "+M(plan.amount)+"？\n下次计划日期："+next+"。本次不登记到账。"))return;
+  const pending=pendingIncomeForPlan(plan.id,scheduledDate);
+  const previousTx=S.tx;
+  const record={id:"isk"+Date.now(),date:td(),type:"income_skip",planId:plan.id,
+    planNameAtRecord:plan.name||"",planFreqAtRecord:plan.freq,scheduledDate,
+    nextDateAfterSkip:next,expectedAmount:N(plan.amount),amount:0,
+    ...(pending?{skippedPending:{...pending}}:{})};
+  S.tx=[...S.tx.filter(t=>!pending||t.id!==pending.id),record];
+  plan.nextDate=next;
+  try{save();}catch(error){S.tx=previousTx;plan.nextDate=scheduledDate;invalidateCalculationScope();return msg("未保存跳过操作，请检查存储空间");}
+  scheduleRender();msg("已跳过本次收入，下次 "+next);
+}
+function undoIncomeSkip(t){
+  const plan=S.incomePlans.find(p=>p.id===t.planId);
+  if(!plan||plan.nextDate!==t.nextDateAfterSkip||plan.freq!==t.planFreqAtRecord)
+    return msg("该计划已有后续变更，不能直接撤销历史跳过记录");
+  const previousTx=S.tx,previousDate=plan.nextDate;
+  S.tx=S.tx.filter(x=>x.id!==t.id);
+  if(t.skippedPending&&!S.tx.some(x=>x.id===t.skippedPending.id))S.tx.push(t.skippedPending);
+  plan.nextDate=t.scheduledDate;
+  try{save();}catch(error){S.tx=previousTx;plan.nextDate=previousDate;invalidateCalculationScope();return msg("撤销未保存");}
+  scheduleRender();msg("已恢复原计划日期");
+}
+function bindNextIncomeLongPress(){
+  const box=document.getElementById("nextIncomeBox");
+  let timer=null,x=0,y=0;
+  const cancel=()=>{if(timer!==null){clearTimeout(timer);timer=null;}};
+  const open=()=>{cancel();const plan=nextRecurringIncome();if(plan)skipNextRecurringIncome(plan.id,plan.nextDate);};
+  box.addEventListener("pointerdown",e=>{
+    if(e.pointerType==="mouse"&&e.button!==0)return;
+    cancel();x=e.clientX;y=e.clientY;
+    const p=nextRecurringIncome();
+    if(!p)return;
+    const id=p.id,date=p.nextDate;
+    timer=setTimeout(()=>{timer=null;skipNextRecurringIncome(id,date);},520);
+  });
+  box.addEventListener("pointermove",e=>{if(Math.abs(e.clientX-x)>9||Math.abs(e.clientY-y)>9)cancel();});
+  ["pointerup","pointercancel","pointerleave"].forEach(type=>box.addEventListener(type,cancel));
+  box.addEventListener("contextmenu",e=>e.preventDefault());
+  box.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();open();}});
+}
 function dateRange(start,endExclusive){
   const out=[];
   if(!start||!endExclusive||endExclusive<=start)return out;
@@ -6305,6 +6352,8 @@ function lateIncomeGapMap(){
   pendingIncomeRows().forEach(t=>{
     addRange(t.scheduledDate,addDays(td(),1),t);
   });
+  // A cancelled pending receipt retains prior-day funding gaps for audit.
+  S.tx.filter(t=>t.type==="income_skip"&&t.skippedPending).forEach(t=>addRange(t.scheduledDate,t.date,t.skippedPending));
 
   S.tx
     .filter(t=>t.type==="income"&&t.wasPending&&t.scheduledDate&&t.date&&t.scheduledDate<t.date)
@@ -7817,9 +7866,10 @@ function renderNow(){
     dailyTotalSpend.textContent=M(dailyTotal);
     dailyTotalSpend.style.color=dailyTotal<0?"var(--danger)":"var(--accent)";
     const todayLivingSettled=!!livingSettlementForDate(td());
+    nextIncomeBox.setAttribute("aria-disabled","false");
     nextIncomeBox.innerHTML=pendingNext
-      ?`<div class="row"><div><div class="name">${esc(next.name)} · 待到账</div><div class="meta">原定 ${next.nextDate}</div></div><div class="amount">${M(next.amount)}</div></div>`
-      :`<div class="row"><div><div class="name">${esc(next.name)}</div><div class="meta">${next.nextDate} · ${freqLabel(next.freq)} · 计划储蓄 ${saveRuleLabel(next)}</div></div><div class="amount pos">${M(next.amount)}</div></div>`;
+      ?`<div class="row"><div><div class="name">${esc(next.name)} · 待到账</div><div class="meta">原定 ${next.nextDate} · 长按跳过</div></div><div class="amount">${M(next.amount)}</div></div>`
+      :`<div class="row"><div><div class="name">${esc(next.name)}</div><div class="meta">${next.nextDate} · ${freqLabel(next.freq)} · 计划储蓄 ${saveRuleLabel(next)} · 长按跳过</div></div><div class="amount pos">${M(next.amount)}</div></div>`;
   }else{
     const displayNext=pocketView.range?.nextDate;
     const days=displayNext?Math.max(0,diffDays(td(),displayNext)):0;
@@ -7835,6 +7885,7 @@ function renderNow(){
     dailyTotalSpend.textContent=M(dailyTotal);
     dailyTotalSpend.style.color=dailyTotal<0?"var(--danger)":"var(--accent)";
     const todayLivingSettled=!!livingSettlementForDate(td());
+    nextIncomeBox.setAttribute("aria-disabled","true");
     nextIncomeBox.innerHTML='<div class="note">暂无未来收入计划。</div>';
   }
   whySafe.textContent=M(b.safe);
@@ -8072,8 +8123,9 @@ function renderNow(){
   livingSettleBtn.disabled=false;
 
   const transferLabel=activeProjects().length?"零花钱转储蓄 / 专项":"零花钱转储蓄";
-  pocketToSavingBtn.textContent=b.safe>0?`${transferLabel} · 可转 ${M(b.safe)}`:transferLabel;
-  pocketToSavingBtn.disabled=b.safe<=0;
+  const transferable=selectedPocketTransferCap(b.safe,pocketView.amount);
+  pocketToSavingBtn.textContent=transferable>0?`${transferLabel} · 可转 ${M(transferable)}`:transferLabel;
+  pocketToSavingBtn.disabled=transferable<=0;
 
   // “最近流水”取全局最新记录，单次额外收入和跨周期资金调拨都要出现。
   const recent=[...S.tx,...incomeProjectFundingViewRows()]
@@ -8178,6 +8230,10 @@ function txHtml(t,del=false,edit=false,effects=null){
           ?"存放于 "+esc(Wallets.account(t.holdingAccountId).name)+(t.holdingName?" · "+esc(t.holdingName):"")+" · ":""}${t.repayment?"恢复专项余额":"内部资金分配"} · 长按可编辑来源收入</div></div>
       <div class="txRight"><div class="txAmount pos">+${M(t.amount)}</div></div>
     </div></div>`;
+  }
+  if(t.type==="income_skip"){
+    const name=esc(t.planNameAtRecord||S.incomePlans.find(x=>x.id===t.planId)?.name||"周期收入");
+    return `<div class="item"><div class="txRow"><div class="txLeft"><div class="name">已跳过周期收入 · ${name}</div><div class="meta">原定 ${esc(t.scheduledDate)} · 下次 ${esc(t.nextDateAfterSkip)} · 不计入到账</div></div><div class="txRight"><div class="txAmount txMuted">¥0</div></div></div></div>`;
   }
   if(t.type==="income_pending"){
     const name=esc(t.planNameAtRecord||S.incomePlans.find(x=>x.id===t.planId)?.name||"周期收入");
@@ -8426,6 +8482,7 @@ function transactionActionTitle(t){
 
   if(t.type==="wallet_transfer")return "支付渠道互转";
   if(t.type==="wallet_adjustment")return "支付渠道余额校准";
+  if(t.type==="income_skip")return "已跳过周期收入 · "+(t.planNameAtRecord||"");
   if(t.type==="income_pending"){
     const p=S.incomePlans.find(x=>x.id===t.planId);
     const name=p?.name||t.planNameAtRecord||"周期收入";
@@ -9458,6 +9515,7 @@ historyCycleBtn.onclick=()=>setHistoryMode("cycle");
 historyWeekBtn.onclick=()=>setHistoryMode("week");
 historyCyclePlan.addEventListener("change",()=>changeSelectedStatsCycle(historyCyclePlan.value));
 document.getElementById("pocketCyclePlan").addEventListener("change",e=>changePocketCyclePlan(e.target.value));
+bindNextIncomeLongPress();
 historyMonthBtn.onclick=()=>setHistoryMode("month");
 historyYearBtn.onclick=()=>setHistoryMode("year");
 historyAllBtn.onclick=()=>setHistoryMode("all");
@@ -14140,11 +14198,26 @@ function refreshPocketTransferTargetRead(){
   pocketTransferTitle.textContent=toProject?"零花钱转专项":"零花钱转储蓄";
   recalcPocketTransfer();
 }
+function selectedPocketTransferCap(global,selected){
+  return Math.max(0,Math.min(Math.round(N(global)*100),Math.round(N(selected)*100)))/100;
+}
+function pocketTransferBudget(){
+  const a=accounting(),global=currentPocketBalance(a);
+  const view=currentPocketView(global,a.effects);
+  const plan=selectedPocketCyclePlanId?S.incomePlans.find(p=>p.id===selectedPocketCyclePlanId):null;
+  return {safe:selectedPocketTransferCap(global,view.amount),global,selected:view.amount,
+    planId:selectedPocketCyclePlanId,caption:plan?freqLabel(plan.freq)+" · "+plan.name:"最近到账周期",range:view.range};
+}
+function paintPocketTransferBudget(b){
+  document.getElementById("transferPocketCurrentLabel").textContent=b.caption+" · 可转零花钱";
+  document.getElementById("transferPocketCycleMeta").textContent=(b.range?b.range.start+" 至 "+b.range.end+" · ":"")+"分类余额 "+M(b.selected)+" · 实际零花钱总额 "+M(b.global);
+}
 function openPocketTransfer(){return readView(()=>openPocketTransferRead());}
 function openPocketTransferRead(){
   resetShortForm(pocketTransferSheet);
-  const b=shortFormRead(pocketTransferSheet,td(),"balance",bal);
-  if(b.safe<=0)return msg("当前零花钱余额不足");
+  const b=shortFormRead(pocketTransferSheet,td(),"budget:"+selectedPocketCyclePlanId,pocketTransferBudget);
+  if(b.safe<=0)return msg("所选收入周期可转零花钱不足");
+  paintPocketTransferBudget(b);
   transferPocketAmount.value="";
   transferPocketNow.textContent=M(b.safe);
   transferPocketAfter.textContent=M(b.safe);
@@ -14188,7 +14261,8 @@ function pocketTransferTargetError(toProject,target,project,walletId,date=td()){
 }
 function recalcPocketTransfer(){return readView(()=>recalcPocketTransferRead());}
 function recalcPocketTransferRead(){
-  const b=shortFormRead(pocketTransferSheet,td(),"balance",bal);
+  const b=shortFormRead(pocketTransferSheet,td(),"budget:"+selectedPocketCyclePlanId,pocketTransferBudget);
+  paintPocketTransferBudget(b);
   const raw=transferPocketAmount.value;
   const amount=Number(raw);
   const walletId=transferPocketWalletFrom.value||"";
@@ -14234,9 +14308,9 @@ transferPocketSavingAccount.addEventListener("change",refreshPocketTransferTarge
 transferPocketWalletFrom.addEventListener("change",recalcPocketTransfer);
 transferPocketAmount.addEventListener("input",()=>framePreview(pocketTransferSheet,"amount",recalcPocketTransfer));
 savePocketTransfer.onclick=()=>{
-  const b=bal(),raw=transferPocketAmount.value,amount=Number(raw);
+  const b=freshCalculationPass(true,pocketTransferBudget),raw=transferPocketAmount.value,amount=Number(raw);
   if(!Number.isFinite(amount)||amount<=0||Math.abs(amount*100-Math.round(amount*100))>0.00001)return msg("请输入有效的转入金额（最多两位小数）");
-  if(amount>b.safe+0.005)return msg("转入金额超过当前零花钱余额");
+  if(amount>b.safe+0.005)return msg("转入金额超过所选收入周期可转零花钱");
   const cycleIncomeId=currentCycleStats().income?.id||"";
   const toProject=activeProjects().length>0&&transferPocketTarget.value==="project";
   const target=pocketTransferTargetInfo(transferPocketSavingAccount.value);
@@ -14268,12 +14342,16 @@ savePocketTransfer.onclick=()=>{
     confirmation="已转入普通储蓄余额";
     if(pocketOnlyAt())return msg("请选择短期储蓄账户或专项");
   }
+  t.pocketReportingPlanId=b.planId;
+  t.pocketReportingRangeStart=b.range?.start||"";
+  t.pocketReportingRangeEnd=b.range?.end||"";
   const oldPocket=bal().safe,previousTx=S.tx;
   S.tx=[...S.tx,t];
   const valid=freshCalculationPass(true,()=>(
     (t.type!=="pocket_to_short"||shortLedgerValid(t.shortAccountId))
     &&(t.type==="pocket_to_saving"||shortWalletFundingValid(td(),[walletId]))
-    &&bal().safe>=Math.min(0,oldPocket)-0.005));
+    &&bal().safe>=Math.min(0,oldPocket)-0.005
+    &&(!b.planId||pocketTransferBudget().selected>=b.selected-amount-0.005)));
   if(!valid){
     S.tx=previousTx;
     invalidateCalculationScope();
@@ -15930,6 +16008,7 @@ function saveSpendNow(){
 function removeTx(id){
   const target=S.tx.find(x=>x.id===id);
   if(!target)return;
+  if(target.type==="income_skip")return undoIncomeSkip(target);
   if(target.type==="saving_to_pocket")return undoSavingToPocket(target);
   if(livingPaymentOwner(id))return msg("请先撤销对应基础生活结算，再删除付款流水");
   if(target.aaId&&window.AA&&(target.type==="aa_open"||target.aaKind==="advance")){
