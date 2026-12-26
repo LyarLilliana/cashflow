@@ -21,6 +21,12 @@ function effect(t,id){
     }
     return t.walletFromAccountId===id?-round(t.amount):0;
   }
+  // Itemized living settlement: debit each physical channel exactly once.
+  // Old settlements without the explicit split flag retain their original effect.
+  if(t.type==="living_settlement"&&t.livingWalletSplit===true&&!t.autoSettled){
+    return -round((Array.isArray(t.livingItems)?t.livingItems:[]).reduce((n,x)=>
+      n+(x?.walletAccountId===id?Math.max(0,Math.round((Number(x.amount)||0)*100)):0),0)/100);
+  }
   if(t.walletAccountId!==id)return 0;
   if(t.type==="income")return round(t.amount)-round(typeof incomeLockedSavingAmount==="function"?incomeLockedSavingAmount(t):0);
   if(t.type==="credit_loan")return round(t.amount);
@@ -404,7 +410,7 @@ function deleteAccount(){
   const id=$("wallet_accountId").value,a=account(id);if(!a)return;
   if(!pocketOnlyAt()&&Math.max(0,Number(S.settings?.ordinaryWalletShares?.[id])||0)>.005)
     return msg("请先在储蓄明细中将此渠道的普通储蓄分布调整为零");
-  if(S.tx.some(t=>t.walletAccountId===id||t.fromAccountId===id||t.toAccountId===id))
+  if(S.tx.some(t=>t.walletAccountId===id||t.fromAccountId===id||t.toAccountId===id|| (t.livingWalletSplit===true&&Array.isArray(t.livingItems)&&t.livingItems.some(x=>x.walletAccountId===id))))
     return msg("此渠道已有流水，请先变更关联流水");
   if(!confirm("删除支付渠道「"+a.name+"」？"))return;
   S.paymentAccounts=S.paymentAccounts.filter(x=>x.id!==id);
