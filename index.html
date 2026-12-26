@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-206";
+  const build="10-207";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -13126,7 +13126,7 @@ function syncLivingItemSources(amountId){
   root.querySelectorAll("[data-item-wallet]").forEach(el=>{
     el.hidden=short;el.disabled=short;el.style.display=short?"none":"";
     const row=el.closest("[data-living-item]");
-    if(row)row.style.gridTemplateColumns=short?"minmax(0,1fr) minmax(0,76px) 32px":"minmax(0,1fr) minmax(0,70px) minmax(0,82px) 32px";
+    if(row)row.style.gridTemplateColumns=short?"minmax(0,1fr) minmax(0,76px) 32px":"minmax(0,1fr) minmax(0,76px) minmax(0,76px) 32px";
   });
   const hint=root.querySelector("[data-living-hint]");
   if(hint)hint.textContent=short?"整笔由下方短期储蓄账户支付；已单独记账的消费无需重复添加。":"每项选择实际付款渠道；已单独记账或多日分摊的消费无需再次添加。";
@@ -13174,7 +13174,7 @@ function mountLivingItems(amountId,t,enabled=true){
   const append=(item={},focus=false)=>{
     const row=document.createElement("div");
     row.dataset.livingItem="1";
-    row.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,70px) minmax(0,82px) 32px;gap:5px;align-items:center;padding:3px 0;min-width:0";
+    row.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,76px) minmax(0,76px) 32px;gap:5px;align-items:center;padding:3px 0;min-width:0";
     const note=document.createElement("input");note.type="text";note.placeholder="项目";note.maxLength=80;note.dataset.itemNote="1";note.setAttribute("aria-label","消费项目");note.value=item.note||"";
     const amount=document.createElement("input");amount.type="number";amount.inputMode="decimal";amount.min="0";amount.step="0.01";amount.placeholder="金额";amount.dataset.itemAmount="1";amount.setAttribute("aria-label","消费金额");amount.value=item.amount??"";
     note.style.cssText=amount.style.cssText="width:100%;min-width:0;height:44px;min-height:44px;max-height:44px;box-sizing:border-box;padding:0 7px;font-size:16px;line-height:20px;border-radius:10px;margin:0;align-self:center";
@@ -14112,8 +14112,8 @@ deleteBankDeposit.onclick=()=>{
 };
 
 /* Transfer disposable pocket cash to a specific savings account or project. */
-function pocketTransferAccountOptions(){
-  return '<option value="">请选择短期储蓄账户</option>'+
+function pocketTransferAccountOptions(allowLegacy=false){
+  return (allowLegacy?'<option value="ordinary">普通储蓄余额（历史记录）</option>':'<option value="">请选择短期储蓄账户</option>')+
     activeShortAccounts().map(a=>`<option value="short:${esc(a.id)}">${esc("短期锁定储蓄 · "+a.name)} · ${M(shortAccountBalance(a.id))}</option>`).join("");
 }
 function pocketTransferTargetInfo(value){
@@ -14125,11 +14125,13 @@ function refreshPocketTransferTargetRead(){
   const ps=activeProjects(),hasProjects=ps.length>0;
   transferTargetRow.style.display=hasProjects?"block":"none";
   if(!hasProjects)transferPocketTarget.value="saving";
+  const previousProject=transferPocketProject.value;
   transferPocketProject.innerHTML=ps.map(p=>
     `<option value="${esc(p.id)}">${esc(p.name)} · 当前可用 ${M(projectAvail(p))}</option>`).join("");
+  if(ps.some(p=>p.id===previousProject))transferPocketProject.value=previousProject;
   const sel=document.getElementById("transferPocketSavingAccount"),old=sel.value;
-  sel.innerHTML=pocketTransferAccountOptions();
-  sel.value=[...sel.options].some(o=>o.value===old)?old:"ordinary";
+  sel.innerHTML=pocketTransferAccountOptions(!pocketOnlyAt());
+  sel.value=[...sel.options].some(o=>o.value===old)?old:"";
   const toProject=hasProjects&&transferPocketTarget.value==="project";
   transferProjectRow.style.display=toProject?"block":"none";
   transferSavingAccountRow.style.display=toProject?"none":"block";
@@ -14147,37 +14149,84 @@ function openPocketTransferRead(){
   transferPocketNow.textContent=M(b.safe);
   transferPocketAfter.textContent=M(b.safe);
   transferPocketTarget.value="saving";
-  transferPocketSavingAccount.innerHTML=pocketTransferAccountOptions();
-  transferPocketSavingAccount.value="ordinary";
+  transferPocketSavingAccount.innerHTML=pocketTransferAccountOptions(!pocketOnlyAt());
+  transferPocketSavingAccount.value=pocketOnlyAt()?"":"ordinary";
   transferPocketWalletFrom.innerHTML=shortWalletAccountOptions("",td());
   transferPocketWalletFrom.value="";
   refreshPocketTransferTarget();
   pocketTransferSheet.classList.add("show");
 }
+// The available pocket budget and the physical wallet are independent limits.
+function pocketTransferLimits(pocket,walletFree,hasWallet,amount){
+  const cents=v=>Math.max(0,Math.round(N(v)*100));
+  const cap=hasWallet?Math.min(cents(pocket),cents(walletFree)):0;
+  const requested=Number(amount);
+  return {maximum:cap/100,valid:Number.isFinite(requested)&&requested>0&&Math.abs(requested*100-Math.round(requested*100))<0.00001&&Math.round(requested*100)<=cap};
+}
+function pocketTransferWalletFree(id,date=td()){
+  if(!Wallets.account(id))return 0;
+  const balance=N(Wallets.balanceAt(id,date));
+  const ordinary=pocketOnlyAt(date)?0:N(ordinaryWalletDistribution().allocation[id]);
+  return Math.max(0,Math.round((balance-ordinary)*100)/100);
+}
+function pocketTransferProjectHolding(p){
+  if(!p)return null;
+  const list=S.variableSavingsAccounts||[];
+  return list.find(a=>a.id===p.defaultVariableAccountId&&!a.archived)
+    ||list.find(a=>a.projectId===p.id&&!a.archived)||null;
+}
+function pocketTransferTargetError(toProject,target,project,walletId,date=td()){
+  if(toProject){
+    if(!project||project.archived)return "请选择有效的专项";
+    const holding=pocketTransferProjectHolding(project);
+    if(!holding||!Wallets.account(holding.walletAccountId))return "该专项尚未绑定实际存放渠道，请在储蓄页的可变动账户中转入";
+    if(holding.walletAccountId!==walletId)return "来源渠道与专项存放渠道不同，请在储蓄页使用可变动账户转入，登记实际跨渠道转账";
+  }else if(target.kind==="short"){
+    if(!activeShortAccounts().some(a=>a.id===target.id))return "请选择短期储蓄账户";
+  }else if(pocketOnlyAt(date))return "请选择短期储蓄账户或专项";
+  return "";
+}
 function recalcPocketTransfer(){return readView(()=>recalcPocketTransferRead());}
 function recalcPocketTransferRead(){
-  const b=shortFormRead(pocketTransferSheet,td(),"balance",bal),amount=Math.max(0,N(transferPocketAmount.value));
-  const validAmount=Math.min(amount,Math.max(0,b.safe));
+  const b=shortFormRead(pocketTransferSheet,td(),"balance",bal);
+  const raw=transferPocketAmount.value;
+  const amount=Number(raw);
+  const walletId=transferPocketWalletFrom.value||"";
+  const hasWallet=!!Wallets.account(walletId);
+  const free=hasWallet?shortFormRead(pocketTransferSheet,td(),"walletFree:"+walletId,()=>pocketTransferWalletFree(walletId)):0;
+  const limits=pocketTransferLimits(b.safe,free,hasWallet,amount);
   const toProject=activeProjects().length>0&&transferPocketTarget.value==="project";
   const target=pocketTransferTargetInfo(transferPocketSavingAccount.value);
-  transferPocketAfter.textContent=M(b.safe-validAmount);
-  transferPocketAfter.style.color=b.safe-validAmount<0?"var(--danger)":"inherit";
+  const p=toProject?S.projects.find(x=>x.id===transferPocketProject.value):null;
+  const targetError=pocketTransferTargetError(toProject,target,p,walletId);
+  const amountError=raw&&(!Number.isFinite(amount)||amount<=0||Math.abs(amount*100-Math.round(amount*100))>0.00001)?"请输入有效金额（最多两位小数）":raw&&amount>limits.maximum+.005?"超过本次可转金额":"";
+  const error=!hasWallet?"请选择实际转出渠道":targetError||amountError;
+  const ready=!error&&limits.valid;
+  const previewAmount=ready?amount:0;
+  transferPocketNow.textContent=M(b.safe);
+  transferPocketAfter.textContent=raw&&!ready?"—":M(b.safe-previewAmount);
+  transferPocketAfter.style.color=raw&&!ready?"var(--danger)":"inherit";
+  const note=document.getElementById("transferPocketNote");
+  note.hidden=false;
+  note.textContent=(hasWallet?"所选渠道可用 "+M(free)+" · 本次最多可转 "+M(limits.maximum):"选择实际付款渠道后显示可转金额")+(error?" · "+error:"");
+  note.style.color=error?"var(--warn)":"var(--muted)";
+  savePocketTransfer.disabled=!ready;
   if(toProject){
-    const p=S.projects.find(x=>x.id===transferPocketProject.value);
     transferEffectLabel.textContent="转入后专项可用";
-    transferProjectedSaving.textContent=M((p?shortFormRead(pocketTransferSheet,td(),"project:"+p.id,()=>projectAvail(p)):0)+validAmount);
-    transferProjectedSaving.style.color="var(--accent)";
+    transferProjectedSaving.textContent=raw&&!ready?"—":M((p?shortFormRead(pocketTransferSheet,td(),"project:"+p.id,()=>projectAvail(p)):0)+previewAmount);
   }else if(target.kind==="short"){
     transferEffectLabel.textContent="转入后锁定账户余额";
-    transferProjectedSaving.textContent=M(shortFormRead(pocketTransferSheet,td(),"short:"+target.id,()=>shortAccountBalance(target.id))+validAmount);
-    transferProjectedSaving.style.color="var(--accent)";
-  }else{
+    transferProjectedSaving.textContent=raw&&!ready?"—":M(shortFormRead(pocketTransferSheet,td(),"short:"+target.id,()=>shortAccountBalance(target.id))+previewAmount);
+  }else if(!pocketOnlyAt()){
     const bounds=currentCycleResultBounds();
     const cycleSaving=shortFormRead(pocketTransferSheet,td(),"cycle:"+bounds.start+":"+bounds.end,()=>N(savingSummaryForRange(bounds.start,bounds.end,true).cashflowGrowth));
     transferEffectLabel.textContent="本周期预计可存";
-    transferProjectedSaving.textContent=M(cycleSaving);
-    transferProjectedSaving.style.color=cycleSaving<-.005?"var(--warn)":"var(--accent)";
+    transferProjectedSaving.textContent=raw&&!ready?"—":M(cycleSaving);
+  }else{
+    transferEffectLabel.textContent="转入后储蓄账户余额";
+    transferProjectedSaving.textContent="—";
   }
+  transferProjectedSaving.style.color=raw&&!ready?"var(--danger)":"var(--accent)";
 }
 transferPocketTarget.addEventListener("change",refreshPocketTransferTarget);
 transferPocketProject.addEventListener("change",recalcPocketTransfer);
@@ -14185,20 +14234,27 @@ transferPocketSavingAccount.addEventListener("change",refreshPocketTransferTarge
 transferPocketWalletFrom.addEventListener("change",recalcPocketTransfer);
 transferPocketAmount.addEventListener("input",()=>framePreview(pocketTransferSheet,"amount",recalcPocketTransfer));
 savePocketTransfer.onclick=()=>{
-  const b=bal(),amount=Math.round(N(transferPocketAmount.value)*100)/100;
-  if(amount<=0)return msg("请输入有效的转入金额");
+  const b=bal(),raw=transferPocketAmount.value,amount=Number(raw);
+  if(!Number.isFinite(amount)||amount<=0||Math.abs(amount*100-Math.round(amount*100))>0.00001)return msg("请输入有效的转入金额（最多两位小数）");
   if(amount>b.safe+0.005)return msg("转入金额超过当前零花钱余额");
   const cycleIncomeId=currentCycleStats().income?.id||"";
   const toProject=activeProjects().length>0&&transferPocketTarget.value==="project";
   const target=pocketTransferTargetInfo(transferPocketSavingAccount.value);
   const walletId=transferPocketWalletFrom.value||"";
-  if(walletId&&!Wallets.account(walletId))return msg("请选择有效的支付渠道");
+  if(!Wallets.account(walletId))return msg("请选择实际转出渠道");
+  const limit=pocketTransferLimits(b.safe,pocketTransferWalletFree(walletId),true,amount);
+  if(!limit.valid)return msg("该渠道最多可转 "+M(limit.maximum));
+  const p=toProject?S.projects.find(x=>x.id===transferPocketProject.value):null;
+  const targetError=pocketTransferTargetError(toProject,target,p,walletId);
+  if(targetError)return msg(targetError);
   let t,confirmation;
   if(toProject){
     const p=S.projects.find(x=>x.id===transferPocketProject.value);
     if(!p)return msg("请选择要转入的专项");
+    const holding=pocketTransferProjectHolding(p);
     t={id:"ptp"+Date.now(),date:td(),type:"pocket_to_project",
-      cycleIncomeId,projectId:p.id,amount,walletFromAccountId:walletId};
+      cycleIncomeId,projectId:p.id,amount,walletFromAccountId:walletId,
+      holdingVariableAccountId:holding.id,projectHoldingAccountId:walletId};
     confirmation=`已转入专项「${p.name}」`;
   }else if(target.kind==="short"){
     if(!activeShortAccounts().some(a=>a.id===target.id))return msg("请选择有效的短期储蓄账户");
@@ -14212,12 +14268,15 @@ savePocketTransfer.onclick=()=>{
     confirmation="已转入普通储蓄余额";
     if(pocketOnlyAt())return msg("请选择短期储蓄账户或专项");
   }
-  const oldPocket=bal().safe;
-  S.tx.push(t);
-  if((t.type==="pocket_to_short"&&!shortLedgerValid(t.shortAccountId))
-    ||(t.type==="pocket_to_short"&&walletId&&!shortWalletFundingValid(td(),[walletId]))
-    ||bal().safe<Math.min(0,oldPocket)-0.005){
-    S.tx=S.tx.filter(x=>x.id!==t.id);
+  const oldPocket=bal().safe,previousTx=S.tx;
+  S.tx=[...S.tx,t];
+  const valid=freshCalculationPass(true,()=>(
+    (t.type!=="pocket_to_short"||shortLedgerValid(t.shortAccountId))
+    &&(t.type==="pocket_to_saving"||shortWalletFundingValid(td(),[walletId]))
+    &&bal().safe>=Math.min(0,oldPocket)-0.005));
+  if(!valid){
+    S.tx=previousTx;
+    invalidateCalculationScope();
     return msg("转出后的零花钱或所选渠道余额不足，请核对金额");
   }
   if(t.type==="pocket_to_saving")applyPocketOrdinaryWalletAllocation(t);
@@ -15007,7 +15066,7 @@ function openTxEditRead(id){
         </div>
         <div id="editTransferSavingsRow">
           <label>储蓄存放位置</label>
-          <select id="editTransferSavings">${pocketTransferAccountOptions()}</select>
+          <select id="editTransferSavings">${pocketTransferAccountOptions(t.type==="pocket_to_saving"||!pocketOnlyAt(t.date||td()))}</select>
         </div>
         <div>
           <label id="editTransferWalletLabel">资金所在渠道</label>
