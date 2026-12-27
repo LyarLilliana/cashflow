@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-208";
+  const build="10-209";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -3424,7 +3424,7 @@ button,[role="button"],summary{touch-action:manipulation}
       <div>日均分摊：<strong id="livingBatchDaily">¥0</strong></div>
       <div>储蓄实际扣款：<strong id="livingBatchShortPreview">¥0</strong></div>
       <div>日均占用基础生活预算：<strong id="livingBatchBudgetPreview">¥0</strong></div>
-      <div>立即扣除零花钱：<strong id="livingBatchPocket">¥0</strong></div>
+      <div>超出基础生活、需扣零花钱：<strong id="livingBatchPocket">¥0</strong></div>
       <div style="margin-top:4px">开始日期同时作为这笔消费的付款日期。修改开始日期、结束日期或覆盖天数时，另外两项会自动联动。</div>
     </div>
 
@@ -5837,9 +5837,10 @@ function livingBatchOverrunMap(asOf=td(),replacement=null){
       if(t.pocketImmediate===true){
         excess+=incremental;
         byDate[date]=(Math.round(N(byDate[date])*100)+incremental)/100;
-        // New batches also consume cash for days not funded at purchase time.
-        // Historical batches retain their original posting convention.
-        if(t.date>="2026-12-08"){
+        // A real wallet debit is independent of its budget classification.
+        // Budget-first batches charge only daily allowance overruns to pocket.
+        // Keep the old advance/reimbursement pair for untouched historical purchases.
+        if(t.batchBudgetFirst!==true&&t.date>="2026-12-08"&&t.date<"2026-12-27"){
           const eligible=cents-incremental;
           const owner=livingDayInfo(date).income;
           const fundedAtPurchase=owner&&(owner.date<t.date||
@@ -13600,7 +13601,7 @@ function refreshLivingBatchPreviewRead(){
   const id=livingBatchEditId.value||"lb"+Date.now();
   const existing=S.tx.find(t=>t.id===id);
   const draft={id,type:"living_batch",date:start,startDate:start,
-    endDate:addDays(start,days-1),days,amount,batchShortPaid:p.paid,pocketImmediate:existing?existing.pocketImmediate===true:true};
+    endDate:addDays(start,days-1),days,amount,batchShortPaid:p.paid,batchBudgetFirst:true,pocketImmediate:existing?existing.pocketImmediate===true:true};
   const excess=N(livingBatchOverrunMap(td(),draft).byTx[id]);
   document.getElementById("livingBatchPocket").textContent=M(excess);
 }
@@ -13705,7 +13706,7 @@ saveLivingBatch.onclick=()=>{
   const old=livingLinkedPayment(existing);
   if(payment.paid>0&&!activeShortAccounts().some(a=>a.id===payment.accountId)&&old?.shortAccountId!==payment.accountId)return msg("请选择有效的储蓄账户");
   const id=existing?.id||"lb"+Date.now();
-  const next={...existing,id,date:startDate,type:"living_batch",pocketImmediate:existing?existing.pocketImmediate===true:true,
+  const next={...existing,id,date:startDate,type:"living_batch",batchBudgetFirst:true,pocketImmediate:existing?existing.pocketImmediate===true:true,
     amount,days,startDate,endDate,note,batchShortPaid:payment.paid,walletAccountId:payment.paid>=amount-.005?"":Wallets.selected("batch")};
   if(existing)next.editedAt=Date.now();
   const snapshot=S.tx;
@@ -15431,6 +15432,7 @@ saveTxEdit.onclick=()=>{
     t.startDate=startDate;
     t.endDate=endDate;
     t.note=note;
+    t.batchBudgetFirst=true;
     syncLivingSettlementTotals();
   }else if(["short_transfer","short_interest","short_spend"].includes(t.type)){
     const accountId=document.getElementById("editShortAccount").value;
