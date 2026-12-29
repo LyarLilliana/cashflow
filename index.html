@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-210";
+  const build="10-211";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -3027,6 +3027,8 @@ button,[role="button"],summary{touch-action:manipulation}
           导入 JSON 备份
           <input id="importFile" type="file" accept="application/json" style="display:none">
         </label>
+        <button class="ghost" style="width:100%" id="restorePreImport" type="button" disabled>恢复上次导入前的数据</button>
+        <div class="note" id="preImportInfo" aria-live="polite"></div>
         <button class="danger" style="width:100%" id="resetAll">清空全部数据</button>
       </div>
     </div>
@@ -3747,7 +3749,7 @@ button,[role="button"],summary{touch-action:manipulation}
 </div></div>
 <div class="toast" id="toast"></div>
 
-<script src="./wallet-accounts.js?v=10-203"></script>
+<script src="./wallet-accounts.js?v=10-211"></script>
 <script>
 const KEY="safespend_cashflow_v73";
 const OLD_KEYS=["safespend_cashflow_v72","safespend_cashflow_v71","safespend_cashflow_v70","safespend_cashflow_v69","safespend_cashflow_v68","safespend_cashflow_v67","safespend_cashflow_v66","safespend_cashflow_v65","safespend_cashflow_v64","safespend_cashflow_v63","safespend_cashflow_v62","safespend_cashflow_v61","safespend_cashflow_v60","safespend_cashflow_v59","safespend_cashflow_v58","safespend_cashflow_v57","safespend_cashflow_v56","safespend_cashflow_v55","safespend_cashflow_v54","safespend_cashflow_v53","safespend_cashflow_v52","safespend_cashflow_v51","safespend_cashflow_v50","safespend_cashflow_v49","safespend_cashflow_v48","safespend_cashflow_v47","safespend_cashflow_v46","safespend_cashflow_v45","safespend_cashflow_v44","safespend_cashflow_v43","safespend_cashflow_v42","safespend_cashflow_v41","safespend_cashflow_v40","safespend_cashflow_v39","safespend_cashflow_v38","safespend_cashflow_v37","safespend_cashflow_v36","safespend_cashflow_v35","safespend_cashflow_v34","safespend_cashflow_v33","safespend_cashflow_v32","safespend_cashflow_v31","safespend_cashflow_v30","safespend_cashflow_v29","safespend_cashflow_v28","safespend_cashflow_v27","safespend_cashflow_v26","safespend_cashflow_v25","safespend_cashflow_v24","safespend_cashflow_v23","safespend_cashflow_v22","safespend_cashflow_v21","safespend_cashflow_v20","safespend_cashflow_v19","safespend_cashflow_v18","safespend_cashflow_v17","safespend_cashflow_v16","safespend_cashflow_v15","safespend_cashflow_v14","safespend_cashflow_v13","safespend_cashflow_v12","safespend_cashflow_v11","safespend_cashflow_v10","safespend_cashflow_v9","safespend_cashflow_v8","safespend_cashflow_v7","safespend_cashflow_v6","safespend_cashflow_v5","safespend_cashflow_v4","safespend_cashflow_v3","laiya_cashflow_pwa_v2"];
@@ -16270,18 +16272,67 @@ exportCsv.onclick=()=>{
   const csv=rows.map(r=>r.map(v=>`"${String(v).replaceAll('"','""')}"`).join(",")).join("\n");
   dl(new Blob(["\ufeff"+csv],{type:"text/csv;charset=utf-8"}),`SafeSpend流水_${td()}.csv`);
 };
-importFile.onchange=async e=>{
-  const f=e.target.files[0];if(!f)return;
+// One local rollback point, independent of the imported JSON and ledger schema.
+const PRE_IMPORT_KEY=KEY+"_pre_import_snapshot";
+const restorePreImportButton=document.getElementById("restorePreImport");
+const preImportInfo=document.getElementById("preImportInfo");
+function readPreImport(){
   try{
-    S=normalize(JSON.parse(await f.text()));
-    refreshCurrentDailyLivingSetting();
-    syncLivingSettlementTotals();
-    autoSettlePastLivingDays();
-    save();
-    render();
-    msg("备份已导入");
-  }catch(err){msg("备份格式有误")}
+    const record=JSON.parse(localStorage.getItem(PRE_IMPORT_KEY)||"null");
+    if(!record||!record.state||!Array.isArray(record.state.tx))return null;
+    return record;
+  }catch(_){return null;}
+}
+function updatePreImportUI(){
+  const record=readPreImport();
+  restorePreImportButton.disabled=!record;
+  restorePreImportButton.textContent=record?.kind==="before_restore"?"撤销上次恢复":"恢复上次导入前的数据";
+  preImportInfo.textContent=record
+    ?"恢复点："+new Date(record.at).toLocaleString()+" · "+record.state.tx.length+" 笔流水"
+    :"下次导入备份时将自动保留当前完整账目。";
+}
+function replaceLedgerWithRollback(next,kind){
+  if(startupStorageError)throw new Error("当前本地数据读取异常，已停止覆盖");
+  const previous=localStorage.getItem(PRE_IMPORT_KEY);
+  const snapshot=JSON.stringify({at:Date.now(),kind,state:S});
+  const nextRaw=JSON.stringify(next);
+  // Never replace the live ledger unless the rollback point has been persisted.
+  localStorage.setItem(PRE_IMPORT_KEY,snapshot);
+  try{localStorage.setItem(KEY,nextRaw);}
+  catch(error){
+    try{if(previous===null)localStorage.removeItem(PRE_IMPORT_KEY);
+      else localStorage.setItem(PRE_IMPORT_KEY,previous);}catch(_){}
+    throw error;
+  }
+}
+let backupChanging=false;
+importFile.onchange=async e=>{
+  const f=e.target.files[0];if(!f||backupChanging)return;
+  backupChanging=true;
+  try{
+    const raw=JSON.parse(await f.text());
+    if(!raw||typeof raw!=="object"||!Array.isArray(raw.tx)||!raw.settings||typeof raw.settings!=="object")
+      throw new Error("备份格式有误");
+    const next=normalize(raw);
+    replaceLedgerWithRollback(next,"before_import");
+    location.reload();
+  }catch(err){
+    msg(err?.name==="QuotaExceededError"?"本地空间不足，原账目未覆盖":(err?.message||"导入失败，原账目未覆盖"));
+  }finally{e.target.value="";backupChanging=false;updatePreImportUI();}
 };
+restorePreImportButton.onclick=()=>{
+  if(backupChanging)return;
+  const record=readPreImport();
+  if(!record){updatePreImportUI();return msg("尚无可用恢复点");}
+  if(!confirm("恢复 "+new Date(record.at).toLocaleString()+" 的完整账目？当前账目也会保存为可撤销的恢复点。"))return;
+  backupChanging=true;
+  try{
+    replaceLedgerWithRollback(normalize(record.state),record.kind==="before_restore"?"before_import":"before_restore");
+    location.reload();
+  }catch(err){msg("恢复失败，当前账目未覆盖："+(err?.message||"本地存储异常"));}
+  finally{backupChanging=false;updatePreImportUI();}
+};
+updatePreImportUI();
 resetAll.onclick=()=>{if(confirm("确认清空全部数据？")){S=JSON.parse(JSON.stringify(defaults));save();scheduleRender();msg("已清空")}};
 
 /* nav + sheet */
@@ -16569,9 +16620,9 @@ if(startupStorageError)throw startupStorageError;
 activateMainTab("now");
 </script>
 <script src="./credit.js?v=10-195"></script>
-<script src="./project-transfer.js?v=10-198"></script>
+<script src="./project-transfer.js?v=10-211"></script>
 <script src="./project-wallet.js?v=10-154"></script>
-<script src="./project-savings.js?v=10-201"></script>
+<script src="./project-savings.js?v=10-211"></script>
 <script src="./aa.js"></script>
 <script>
 // Paint the shell first. Reconcile and paint the current ledger on the next turn.

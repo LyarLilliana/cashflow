@@ -305,12 +305,13 @@ txHtml=function(t,del=false,edit=false,effects=null){
   return beforeTxHtml(t,del,edit,effects);
 };
 const originalEditable=transactionEditable;
-transactionEditable=function(t){return t?.type==="project_transfer"?!t.archiveId:originalEditable(t)};
+transactionEditable=function(t){return t?.type==="project_transfer"?!t.archiveId&&!t.variableToShort:originalEditable(t)};
 const originalOpenTxEdit=openTxEdit;
 openTxEdit=function(id){
   const t=S.tx.find(x=>x.id===id);
   if(t?.type==="project_transfer"){
     if(t.archiveId)return msg("归档产生的资金调拨需先恢复专项");
+    if(t.variableToShort)return msg("锁定储蓄转存请通过删除原记录后重新登记");
     return openProjectTransfer(t.fromProjectId,id);
   }
   return originalOpenTxEdit(id);
@@ -364,6 +365,15 @@ const originalRemove=removeTx;
 removeTx=function(id){
   const t=S.tx.find(x=>x.id===id);
   if(t?.type==="project_transfer"&&t.archiveId)return removeProjectTimelineTx(id);
+  if(t?.variableToShort){
+    const original=S.tx;
+    S.tx=original.filter(x=>x.id!==id);
+    invalidateCalculationScope();
+    let valid=false;
+    try{valid=shortLedgerValid(t.shortAccountId);}
+    finally{S.tx=original;invalidateCalculationScope();}
+    if(!valid)return msg("转入的短期储蓄已被使用，请先处理后续流水");
+  }
   if(S.tx.some(x=>x.type==="project_transfer")){
     const previous=S.tx;
     S.tx=previous.filter(x=>x.id!==id);

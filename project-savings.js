@@ -220,7 +220,7 @@ function historyFor(a){
         amount:-Math.max(0,R(t.amount)-R(t.projectOverrunAmount)),meta:(t.note||nameProject(t.refId))+" · "+wallet(t.walletAccountId)});
     }else if(t.type==="project_transfer"
       &&(t.fromVariableAccountId===a.id||t.toVariableAccountId===a.id)){
-      rows.push({date:t.date,text:t.fromVariableAccountId===a.id?"专项转出":"专项调入",
+      rows.push({date:t.date,text:t.variableToShort?"转入短期锁定储蓄":t.fromVariableAccountId===a.id?"专项转出":"专项调入",
         amount:(t.fromVariableAccountId===a.id?-1:1)*R(t.amount),meta:t.note||""});
     }
   }
@@ -274,6 +274,7 @@ function refresh(){
       '<span class="varBtns"><button data-op="in" data-id="'+E(a.id)+'">转入</button>'+
       '<button data-op="out" data-id="'+E(a.id)+'">转出</button>'+
       '<button data-op="move" data-id="'+E(a.id)+'">转存账户</button>'+
+      '<button data-op="short" data-id="'+E(a.id)+'">转入短期储蓄</button>'+
       '<button data-op="edit" data-id="'+E(a.id)+'">编辑</button></span></div>'+
       '<div class="varBreakdown"><div class="note">实际存放渠道：'+E(wallet(a.walletAccountId))+'</div>'+(belonging||'<div class="note">当前余额 ¥0</div>')+'</div>'+
       '<details class="varHistory"><summary>变动记录</summary>'+(detail||'<div class="note">暂无记录</div>')+'</details></details>';
@@ -287,7 +288,7 @@ modal.innerHTML='<div class="sheetCard"><div class="sheetTitle" id="projectSavin
  '<div id="projectSavingNameRow"><label>账户名称</label><input id="projectSavingName" maxlength="36"></div>'+
  '<div id="projectSavingFromRow"><label id="projectSavingFromLabel">实际转出渠道</label><select id="projectSavingFrom"></select></div>'+
  '<div id="projectSavingToRow"><label id="projectSavingToLabel">实际存放的支付渠道</label><select id="projectSavingTo"></select></div>'+
- '<div id="projectSavingVariableRow"><label>转入哪个可变动账户</label><select id="projectSavingVariable"></select></div>'+
+ '<div id="projectSavingVariableRow"><label id="projectSavingVariableLabel">转入哪个可变动账户</label><select id="projectSavingVariable"></select></div>'+
  '<div id="projectSavingProjectRow"><label>资金所属专项</label><select id="projectSavingProject"></select></div>'+
  '<div id="projectSavingFundingRow"><label>资金来源</label><select id="projectSavingFunding"><option value="safe">零花钱</option></select></div>'+
  '<div id="projectSavingAmountRow"><label>金额</label><input id="projectSavingAmount" type="number" min="0.01" step="0.01" inputmode="decimal"></div>'+
@@ -312,18 +313,21 @@ function open(mode,id=""){
   const holder=a?.walletAccountId||source;
   $("projectSavingFrom").innerHTML=channelOptions(source);
   $("projectSavingTo").innerHTML=channelOptions(holder);
-  $("projectSavingVariable").innerHTML=variableOptions("",id);
+  $("projectSavingVariable").innerHTML=mode==="short"
+    ?'<option value="">选择短期锁定储蓄账户</option>'+activeShortAccounts().map(x=>'<option value="'+E(x.id)+'">'+E(x.name)+' · '+M(shortAccountBalance(x.id))+'</option>').join("")
+    :variableOptions("",id);
+  $("projectSavingVariableLabel").textContent=mode==="short"?"转入短期锁定储蓄账户":"转入哪个可变动账户";
   const balances=snapshot().byAccount[id]?.projects||{};
-  $("projectSavingProject").innerHTML=projectOptions(a?.projectId||"",mode==="out"||mode==="move"?balances:null);
+  $("projectSavingProject").innerHTML=projectOptions(a?.projectId||"",["out","move","short"].includes(mode)?balances:null);
   selectField("projectSavingFrom",mode==="in"?source:holder);
   selectField("projectSavingTo",holder);
   selectField("projectSavingProject",a?.projectId||Object.keys(balances)[0]||"");
   $("projectSavingNameRow").hidden=!(mode==="new"||mode==="edit");
-  $("projectSavingFromRow").hidden=(mode==="new"||mode==="edit");
+  $("projectSavingFromRow").hidden=(mode==="new"||mode==="edit"||mode==="short");
   $("projectSavingToRow").hidden=mode==="in"?!!a?.walletAccountId:!(mode==="new"||mode==="edit");
   $("projectSavingTo").disabled=mode==="edit"&&!!a?.walletAccountId;
   if(mode==="new"||mode==="edit")selectField("projectSavingTo",a?.walletAccountId||"");
-  $("projectSavingVariableRow").hidden=mode!=="move";
+  $("projectSavingVariableRow").hidden=mode!=="move"&&mode!=="short";
   $("projectSavingProjectRow").hidden=mode==="new"||mode==="edit";
   $("projectSavingFundingRow").hidden=mode!=="in";
   $("projectSavingAmountRow").hidden=mode==="new"||mode==="edit";
@@ -331,10 +335,11 @@ function open(mode,id=""){
   $("projectSavingFromLabel").textContent=mode==="out"
     ?"转出后零花钱到账渠道":"资金实际转出渠道";
   $("projectSavingSheetTitle").textContent=({new:"新增可变动账户",edit:"编辑可变动账户",
-    in:"转入可变动账户",out:"转出到零花钱",move:"可变动账户间转存"})[mode];
+    in:"转入可变动账户",out:"转出到零花钱",move:"可变动账户间转存",short:"转入短期锁定储蓄"})[mode];
   $("projectSavingConfirm").textContent=mode==="new"||mode==="edit"?"保存账户":"确认变动";
   $("projectSavingPreview").textContent=mode==="edit"&&a?.walletAccountId
-    ?"存放渠道与历史流水关联。实际跨渠道移动请使用转存账户；历史渠道误记需核对后更正。":"";
+    ?"存放渠道与历史流水关联。实际跨渠道移动请使用转存账户；历史渠道误记需核对后更正。"
+    :mode==="short"?"资金直接从 "+a.name+" 转入锁定储蓄，不经过零花钱。":"";
   modal.classList.add("show");
 }
 function sourceWalletAmount(accountId,day=td()){return Math.max(0,R(Wallets.balanceAt(accountId,day)))}
@@ -363,12 +368,33 @@ function record(){
     if(!a.walletAccountId&&Wallets.account(destination))a.walletAccountId=destination;
     save();closeSheet("projectSavingsSheet");scheduleRender();return msg("可变动账户已更新");
   }
-  if(amount<=0)return msg("请输入有效金额");
+  if(!Number.isFinite(amount)||amount<=0)return msg("请输入有效金额");
   const pid=$("projectSavingProject").value;
   if(!project(pid))return msg("请选择资金所属专项");
   if(!Wallets.account(from))return msg("请选择实际转出渠道");
   const accountSnapshot=snapshot(),held=R(accountSnapshot.byAccount[a.id]?.projects[pid]||0);
-  if((mode==="out"||mode==="move")&&amount>held+.005)return msg("该账户对应专项的可转余额不足");
+  if(["out","move","short"].includes(mode)&&amount>held+.005)return msg("该账户对应专项的可转余额不足");
+  if(mode==="short"){
+    const dest=$("projectSavingVariable").value,day=td(),home=a.walletAccountId;
+    if(a.archived||!Wallets.account(home))return msg("请先核对来源账户的实际存放渠道");
+    if(!activeShortAccounts().some(x=>x.id===dest))return msg("请选择有效的短期锁定储蓄账户");
+    const old=S.tx,oldShort=R(shortAccountBalance(dest)),oldFree=R(Wallets.balance(home)),oldProject=R(accounting().projects[pid]);
+    const row={id:"vss"+Date.now()+Math.random().toString(36).slice(2,7),type:"project_transfer",
+      date:day,amount,fromProjectId:pid,fromVariableAccountId:a.id,toProjectId:"__saving__",
+      savingDestination:"short",shortAccountId:dest,walletFromAccountId:home,
+      variableToShort:true,isVariableSavingEntry:true,cycleIncomeId:cycleIncomeIdForDate(day),
+      note:a.name+" → "+shortSavingsAccountLabel(dest)};
+    S.tx=[...old,row];
+    invalidateCalculationScope();
+    const remaining=R(snapshot().byAccount[a.id]?.projects[pid]);
+    const valid=Math.abs(remaining-(held-amount))<.005
+      &&Math.abs(R(accounting().projects[pid])-(oldProject-amount))<.005
+      &&Math.abs(R(shortAccountBalance(dest))-(oldShort+amount))<.005
+      &&Math.abs(R(Wallets.balance(home))-oldFree)<.005&&shortLedgerValid(dest);
+    if(!valid){S.tx=old;invalidateCalculationScope();return msg("转存校验未通过，原账目未修改");}
+    try{save();}catch(error){S.tx=old;invalidateCalculationScope();return msg("保存失败，原账目未修改");}
+    closeSheet("projectSavingsSheet");scheduleRender();return msg("已转入「"+shortSavingsAccountLabel(dest)+"」");
+  }
   const oldTx=S.tx;
   const oldShares=JSON.stringify(S.settings.ordinaryWalletShares||{});
   const oldAbsorbed=JSON.stringify(S.settings.ordinaryWalletAbsorbedMovements||{});

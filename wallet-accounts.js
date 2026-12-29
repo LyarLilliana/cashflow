@@ -13,6 +13,10 @@ function effect(t,id){
   if(!id||t.shortInternalTransferId)return 0;
   if(t.type==="wallet_transfer")return (t.toAccountId===id?round(t.amount):0)-(t.fromAccountId===id?round(t.amount):0);
   if(t.type==="wallet_adjustment")return t.walletAccountId===id?round(t.delta):0;
+  // A variable earmark is already excluded from the free wallet balance.
+  // Moving it to a distinct locked account must reduce gross holdings once.
+  if(t.type==="project_transfer"&&t.variableToShort===true&&t.savingDestination==="short")
+    return t.walletFromAccountId===id?-round(t.amount):0;
   // Locked savings accounts are a distinct physical holding. Each transfer
   // posts a matching credit/debit in the chosen liquid payment channel.
   if(t.shortAccountId&&(t.type==="short_transfer"||t.type==="pocket_to_short"||t.type==="extra_saving")){
