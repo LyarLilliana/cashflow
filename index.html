@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-209";
+  const build="10-210";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -3612,8 +3612,11 @@ button,[role="button"],summary{touch-action:manipulation}
           <option value="external">外部新增储蓄并存入</option>
         </select>
       </div>
-      <div id="bankShortAccountRow" style="display:none">
-        <label for="bankShortAccount">短期储蓄来源账户</label><select id="bankShortAccount"></select>
+      <div id="bankShortAccountRow" style="display:none;grid-column:1/-1">
+        <label>短期储蓄来源账户</label>
+        <div id="bankShortSourceRows"></div>
+        <button type="button" class="secondary" id="bankShortSourceAdd" style="width:100%;margin-top:6px">＋ 添加来源账户</button>
+        <div class="small" id="bankShortSourceTotal" style="margin-top:6px;text-align:right"></div>
       </div>
       <div>
         <label>到期处理</label>
@@ -4557,6 +4560,18 @@ function deletedShortAccountId(id){
   return !!id&&!S.shortAccounts.some(a=>a.id===id)
     &&S.tx.some(t=>t.type==="short_account_archive"&&t.shortAccountId===id);
 }
+// A deposit is a single asset with one or more funding legs.
+function bankShortSources(d){
+  if(!d||d.source!=="short")return [];
+  if(Array.isArray(d.shortSources))return d.shortSources.filter(x=>x&&x.accountId&&N(x.amount)>0);
+  return d.shortAccountId&&N(d.principal)>0?[{accountId:d.shortAccountId,amount:N(d.principal)}]:[];
+}
+function bankShortSourceAmount(d,id){
+  return sm(bankShortSources(d).filter(x=>x.accountId===id),x=>N(x.amount));
+}
+function bankShortSourceLabel(d){
+  return bankShortSources(d).map(x=>shortSavingsAccountLabel(x.accountId)+" "+M(x.amount)).join(" · ")||"短期储蓄";
+}
 function shortAccountBalance(id,asOf=td(),excludeBankId=""){
   let n=0;
   S.tx.forEach(t=>{
@@ -4574,7 +4589,7 @@ function shortAccountBalance(id,asOf=td(),excludeBankId=""){
     if(t.type==="short_spend")n-=a;
   });
   startedBankDeposits(asOf).forEach(d=>{
-    if(d.source==="short"&&d.shortAccountId===id&&d.id!==excludeBankId)n-=N(d.principal);
+    if(d.id!==excludeBankId)n-=bankShortSourceAmount(d,id);
   });
   return n;
 }
@@ -4600,7 +4615,7 @@ function shortLedgerValid(id){
   S.tx.filter(t=>t.shortAccountId===id
     ||(t.type==="income"&&t.alloc?.savingDestination==="short"&&t.alloc?.savingShortAccountId===id))
     .forEach(t=>dates.add(t.date));
-  S.deposits.filter(d=>d.source==="short"&&d.shortAccountId===id).forEach(d=>dates.add(d.startDate));
+  S.deposits.filter(d=>bankShortSourceAmount(d,id)>0).forEach(d=>dates.add(d.startDate));
   return [...dates].every(date=>shortAccountBalance(id,date)>=-0.005)
     &&(!deletedShortAccountId(id)||Math.abs(shortAccountBalance(id))<0.005);
 }
@@ -10285,7 +10300,7 @@ function savingChangeEvents(){
       });
     }else if(d.source==="short"){
       events.push({id:`bankShort_${d.id}`,date:d.startDate||"",name:`短期储蓄转银行 · ${d.name||"银行存款"}`,
-        meta:shortSavingsAccountLabel(d.shortAccountId),amount:N(d.principal),impact:0,mode:"move"});
+        meta:bankShortSourceLabel(d),amount:N(d.principal),impact:0,mode:"move"});
     }else if(d.source==="external"){
       events.push({
         id:`bankExternal_${d.id}`,
@@ -11374,12 +11389,19 @@ function openBankDepositFromReminder(){
   if(!r.enabled)return msg("请先设置银行转存提醒额度");
   if(!r.ready)return msg(`实际已存金额距离可执行转存还差 ${M(r.actualGap)}`);
   openBankDeposit();
-  const largest=activeShortAccounts().slice().sort((a,b)=>shortAccountBalance(b.id)-shortAccountBalance(a.id))[0];
-  if(largest&&shortAccountBalance(largest.id)>0){
+  const accounts=activeShortAccounts().map(a=>({accountId:a.id,amount:Math.max(0,Math.round(shortAccountBalance(a.id)*100))}))
+    .filter(a=>a.amount>0).sort((a,b)=>b.amount-a.amount);
+  if(accounts.length){
     bankDepositSource.value="short";
-    bankShortAccount.value=largest.id;
-    bankDepositSheet.dataset.sourceShortAccount=largest.id;
-    bankDepositPrincipal.value=Math.min(r.threshold,shortAccountBalance(largest.id));
+    let remaining=Math.round(r.threshold*100);
+    const rows=[];
+    for(const a of accounts){
+      const cents=Math.min(remaining,a.amount);
+      if(cents>0)rows.push({accountId:a.accountId,amount:cents/100});
+      remaining-=cents;
+      if(remaining<=0)break;
+    }
+    renderBankShortSourceRows(rows);
   }else{
     bankDepositSource.value="existing";
     bankDepositPrincipal.value=Math.min(r.threshold,Math.max(0,ordinarySavingsAvailable()));
@@ -11403,7 +11425,7 @@ function renderShortAccounts(){
   shortSavedTotal.textContent=M(shortBalanceTotal());
   shortAccountList.innerHTML=accounts.length?accounts.map(a=>{
     const futureCount=S.tx.filter(t=>t.shortAccountId===a.id&&t.date>td()).length
-      +S.deposits.filter(d=>d.source==="short"&&d.shortAccountId===a.id&&d.startDate>td()).length;
+      +S.deposits.filter(d=>bankShortSourceAmount(d,a.id)>0&&d.startDate>td()).length;
     const estimated=shortRateEstimate(a);
     const rateMeta=estimated===null?" · 年化待填写":
       ` · 参考年化 ${shortRateLabel(a.annualRate)} · 预计30日收益 ${M(estimated)}`;
@@ -11425,9 +11447,7 @@ function openBankFromShort(id){
   if(amount<=0)return msg("当前短期账户尚无可转存余额");
   openBankDeposit();
   bankDepositSource.value="short";
-  bankShortAccount.value=id;
-  bankDepositSheet.dataset.sourceShortAccount=id;
-  bankDepositPrincipal.value=amount.toFixed(2);
+  renderBankShortSourceRows([{accountId:id,amount:Math.round(amount*100)/100}]);
   bankDepositName.value=a.name+" 转存";
   refreshBankDepositForm();
 }
@@ -11526,7 +11546,7 @@ function deleteShortAccount(){
   const balance=Math.round(shortAccountBalance(id)*100)/100;
   if(Math.abs(balance)>=0.005)return msg("该账户余额 "+M(balance)+"，请先取出或转存，再删除");
   const pending=S.tx.some(t=>t.shortAccountId===id&&t.date>td())
-    ||S.deposits.some(d=>d.source==="short"&&d.shortAccountId===id&&d.startDate>td());
+    ||S.deposits.some(d=>bankShortSourceAmount(d,id)>0&&d.startDate>td());
   if(pending)return msg("该账户仍有待生效的存取或转存计划，请先处理相关记录");
   if(!confirm("删除账户「"+account.name+"」？\n账户将直接从列表移除，不提供恢复入口；删除操作记录在流水中，历史收支保留。"))return;
   S.tx.push({id:"sad"+Date.now()+"_"+Math.random().toString(36).slice(2,6),
@@ -11967,7 +11987,7 @@ function renderSavingsRead(){
           <span class="depositStatus ${matured?"matured":""}">${future?`计划 ${d.startDate} 开始`:matured?"已到期":d.depositType==="demand"?"活期计息中":"定期计息中"}</span>
         </div>
       <div class="savingMiniGrid">
-        <div>资金来源<strong>${d.source==="short"?esc(shortSavingsAccountLabel(d.shortAccountId)):d.source==="existing"?"储蓄余额":"外部新增"}</strong></div>
+        <div>资金来源<strong>${d.source==="short"?esc(bankShortSourceLabel(d)):d.source==="existing"?"储蓄余额":"外部新增"}</strong></div>
         <div>存款本金<strong>${M(principalNow)}</strong></div>
         <div>年利率<strong>${rateText}%</strong></div>
         <div>存款类型<strong>${depositTypeLabel(d)}</strong></div>
@@ -13955,18 +13975,69 @@ function bankDepositSelectedMonths(){
   return Math.max(0,N(bankDepositTerm.value));
 }
 
+function readBankShortSourceRows(){
+  return [...document.getElementById("bankShortSourceRows").children].map(row=>({
+    accountId:row.querySelector("select").value,
+    amount:row.querySelector("input").value
+  }));
+}
+function bankShortSourceOptions(){
+  const id=bankDepositId.value,date=bankDepositStart.value||td();
+  const old=S.deposits.find(d=>d.id===id);
+  const accounts=activeShortAccounts().map(a=>({id:a.id,name:a.name}));
+  for(const x of bankShortSources(old)){
+    if(!accounts.some(a=>a.id===x.accountId)&&deletedShortAccountId(x.accountId))
+      accounts.push({id:x.accountId,name:shortSavingsAccountLabel(x.accountId)+"（历史已删除）"});
+  }
+  return '<option value="">选择账户</option>'+accounts.map(a=>
+    `<option value="${esc(a.id)}">${esc(a.name)} · 可转 ${M(Math.max(0,shortAccountBalance(a.id,date,id)))}</option>`).join("");
+}
+function syncBankShortSourceTotal(){
+  if(bankDepositSource.value!=="short")return;
+  const rows=readBankShortSourceRows();
+  const cents=rows.reduce((n,x)=>n+(x.accountId&&Number.isFinite(Number(x.amount))?Math.max(0,Math.round(Number(x.amount)*100)):0),0);
+  bankDepositPrincipal.value=(cents/100).toFixed(2);
+  document.getElementById("bankShortSourceTotal").textContent="合计 "+M(cents/100);
+  const selected=new Set(rows.map(x=>x.accountId).filter(Boolean));
+  const wrap=document.getElementById("bankShortSourceRows");
+  for(const select of wrap.querySelectorAll("select")){
+    for(const opt of select.options)opt.disabled=!!opt.value&&opt.value!==select.value&&selected.has(opt.value);
+  }
+  const first=wrap.querySelector("select");
+  document.getElementById("bankShortSourceAdd").disabled=!first||![...first.options].some(o=>o.value&&!selected.has(o.value))||rows.some(x=>!x.accountId);
+}
+function renderBankShortSourceRows(rows){
+  const wrap=document.getElementById("bankShortSourceRows");
+  const options=bankShortSourceOptions();
+  wrap.innerHTML="";
+  for(const x of (rows.length?rows:[{accountId:"",amount:""}])){
+    const row=document.createElement("div");
+    row.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 32px;gap:6px;align-items:center;margin-top:6px";
+    row.innerHTML='<select aria-label="短期储蓄账户">'+options+'</select><input aria-label="转存金额" type="number" inputmode="decimal" min="0" step="0.01" placeholder="金额"><button type="button" class="secondary" aria-label="移除来源" style="padding:0;min-width:0;height:36px">×</button>';
+    row.querySelector("select").value=x.accountId||"";
+    row.querySelector("input").value=x.amount??"";
+    row.querySelector("select").addEventListener("change",syncBankShortSourceTotal);
+    row.querySelector("input").addEventListener("input",syncBankShortSourceTotal);
+    row.querySelector("button").addEventListener("click",()=>{
+      row.remove();
+      if(!wrap.children.length)renderBankShortSourceRows([]);
+      else syncBankShortSourceTotal();
+    });
+    wrap.appendChild(row);
+  }
+  syncBankShortSourceTotal();
+}
+document.getElementById("bankShortSourceAdd").addEventListener("click",()=>{
+  const rows=readBankShortSourceRows();
+  rows.push({accountId:"",amount:""});
+  readView(()=>renderBankShortSourceRows(rows));
+});
 function refreshBankDepositForm(){return readView(()=>refreshBankDepositFormRead());}
 function refreshBankDepositFormRead(){
-  const selected=bankShortAccount.value||bankDepositSheet.dataset.sourceShortAccount||"";
-  const originalDeposit=(S.deposits||[]).find(d=>d.id===bankDepositId.value);
-  const selectableAccounts=activeShortAccounts().map(a=>({id:a.id,name:a.name}));
-  if(originalDeposit?.source==="short"&&deletedShortAccountId(originalDeposit.shortAccountId)){
-    selectableAccounts.push({id:originalDeposit.shortAccountId,
-      name:shortSavingsAccountLabel(originalDeposit.shortAccountId)+"（历史已删除）"});
-  }
-  bankShortAccount.innerHTML=selectableAccounts.map(a=>`<option value="${esc(a.id)}">${esc(a.name)} · ${M(shortAccountBalance(a.id))}</option>`).join("");
-  if(selected&&[...bankShortAccount.options].some(x=>x.value===selected))bankShortAccount.value=selected;
-  bankShortAccountRow.style.display=bankDepositSource.value==="short"?"block":"none";
+  const isShort=bankDepositSource.value==="short";
+  bankShortAccountRow.style.display=isShort?"block":"none";
+  bankDepositPrincipal.readOnly=isShort;
+  if(isShort)renderBankShortSourceRows(readBankShortSourceRows());
   const fixed=bankDepositType.value==="fixed";
 
   bankDepositTermWrap.style.display=fixed?"block":"none";
@@ -13991,7 +14062,7 @@ bankDepositTerm.addEventListener("change",refreshBankDepositForm);
 bankDepositCustomTerm.addEventListener("input",refreshBankDepositForm);
 bankDepositStart.addEventListener("change",refreshBankDepositForm);
 bankDepositSource.addEventListener("change",refreshBankDepositForm);
-bankShortAccount.addEventListener("change",()=>{bankDepositSheet.dataset.sourceShortAccount=bankShortAccount.value});
+
 
 /* Bank deposits */
 function openBankDeposit(){return readView(()=>openBankDepositRead());}
@@ -14007,7 +14078,7 @@ function openBankDepositRead(){
   bankDepositCustomTerm.value="";
   bankDepositMaturity.value=addMonths(td(),36);
   bankDepositSource.value=activeShortAccounts().length?"short":"external";
-  bankDepositSheet.dataset.sourceShortAccount="";
+  document.getElementById("bankShortSourceRows").innerHTML="";
   bankDepositRenewal.value="manual";
   bankDepositNote.value="";
   deleteBankDeposit.style.display="none";
@@ -14029,8 +14100,8 @@ function editBankDepositRead(id){
   bankDepositRate.value=N(d.annualRate);
   bankDepositStart.value=d.startDate||"";
   bankDepositSource.value=d.source||"existing";
-  bankDepositSheet.dataset.sourceShortAccount=d.shortAccountId||"";
-  bankShortAccount.value=d.shortAccountId||"";
+  document.getElementById("bankShortSourceRows").innerHTML="";
+  if(d.source==="short")renderBankShortSourceRows(bankShortSources(d));
   bankDepositRenewal.value=d.renewal||"manual";
   bankDepositNote.value=d.note||"";
 
@@ -14064,7 +14135,7 @@ saveBankDeposit.onclick=()=>{
   const id=bankDepositId.value;
   const name=bankDepositName.value.trim()||"银行存款";
   const depositType=bankDepositType.value;
-  const principal=Math.max(0,N(bankDepositPrincipal.value));
+  let principal=Math.max(0,N(bankDepositPrincipal.value));
   const annualRate=Math.max(0,N(bankDepositRate.value));
   const startDate=bankDepositStart.value;
   const termMonths=depositType==="fixed"?bankDepositSelectedMonths():0;
@@ -14072,22 +14143,37 @@ saveBankDeposit.onclick=()=>{
     ?addMonths(startDate,termMonths)
     :"";
   const source=bankDepositSource.value;
-  const shortAccountId=source==="short"?bankShortAccount.value:"";
+  let shortSources=[];
   const renewal=depositType==="fixed"?bankDepositRenewal.value:"manual";
   const note=bankDepositNote.value.trim();
 
-  if(principal<=0)return msg("请输入存入金额");
+  if(source!=="short"&&principal<=0)return msg("请输入存入金额");
   if(!startDate)return msg("请选择存入日期");
   if(depositType==="fixed"&&termMonths<=0)return msg("请选择或填写定期存款期限");
 
   if(source==="short"){
     const previousBankRecord=id?S.deposits.find(d=>d.id===id):null;
-    if(!shortAccountId||!(activeShortAccounts().some(a=>a.id===shortAccountId)
-      ||(previousBankRecord?.source==="short"&&previousBankRecord.shortAccountId===shortAccountId
-        &&deletedShortAccountId(shortAccountId))))return msg("请选择可用的短期储蓄账户");
-    // Backdated deposits and future transfer plans use the selected effective date.
-    const available=shortAccountBalance(shortAccountId,startDate,id);
-    if(principal>available+0.005)return msg(`该账户可用于转存 ${M(Math.max(0,available))}`);
+    const previousSources=bankShortSources(previousBankRecord);
+    const seen=new Set();
+    let cents=0;
+    for(const row of readBankShortSourceRows()){
+      if(!row.accountId&&!row.amount)continue;
+      if(!row.accountId||!(activeShortAccounts().some(a=>a.id===row.accountId)
+        ||(previousSources.some(a=>a.accountId===row.accountId)&&deletedShortAccountId(row.accountId))))
+        return msg("请选择可用的短期储蓄账户");
+      if(seen.has(row.accountId))return msg("同一账户只能添加一次");
+      const n=Number(row.amount),amountCents=Math.round(n*100);
+      if(!shortDecimal(row.amount)||!Number.isSafeInteger(amountCents)||n<=0||amountCents<=0||Math.abs(n-amountCents/100)>.000001)
+        return msg("请填写大于零的转存金额，最多两位小数");
+      const available=shortAccountBalance(row.accountId,startDate,id);
+      if(amountCents>Math.round(available*100))
+        return msg(`${shortSavingsAccountLabel(row.accountId)} 可用于转存 ${M(Math.max(0,available))}`);
+      seen.add(row.accountId);
+      cents+=amountCents;
+      shortSources.push({accountId:row.accountId,amount:amountCents/100});
+    }
+    if(!shortSources.length||!Number.isSafeInteger(cents))return msg("请添加短期储蓄来源及金额");
+    principal=cents/100;
   }
   if(source==="existing"){
     const old=S.deposits.find(x=>x.id===id);
@@ -14114,7 +14200,8 @@ saveBankDeposit.onclick=()=>{
     termMonths,
     maturityDate,
     source,
-    shortAccountId,
+    shortAccountId:shortSources.length===1?shortSources[0].accountId:"",
+    shortSources,
     renewal,
     note
   };
@@ -14127,9 +14214,9 @@ saveBankDeposit.onclick=()=>{
     createdId="bd"+Date.now();
     S.deposits.push({id:createdId,...record});
   }
-  const ledgerAccountIds=new Set([shortAccountId,original?.shortAccountId].filter(Boolean));
+  const ledgerAccountIds=new Set([...shortSources,...bankShortSources(original)].map(x=>x.accountId));
   if([...ledgerAccountIds].some(id=>!shortLedgerValid(id))){
-    if(original){const d=S.deposits.find(x=>x.id===id);if(d)Object.assign(d,original);}
+    if(original){const i=S.deposits.findIndex(x=>x.id===id);if(i>=0)S.deposits[i]=original;}
     else S.deposits=S.deposits.filter(d=>d.id!==createdId);
     return msg("此次转存会导致储蓄账户余额不足，请调整本金或日期");
   }
@@ -14158,7 +14245,7 @@ deleteBankDeposit.onclick=()=>{
   const id=bankDepositId.value;
   if(!id)return;
   const original=S.deposits.find(d=>d.id===id);
-  if(original?.source==="short"&&deletedShortAccountId(original.shortAccountId))
+  if(bankShortSources(original).some(x=>deletedShortAccountId(x.accountId)))
     return msg("该存款关联已删除的短期储蓄账户，直接删除会破坏历史资金对应关系，请保留此存款记录");
   if(bankProjectTransferRows(id).length)return msg("该银行项目已关联专项调拨，请先修改调拨记录");
   if(!confirm("删除这笔银行存款记录？"))return;
