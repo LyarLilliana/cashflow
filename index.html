@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-215";
+  const build="10-216";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -11787,7 +11787,11 @@ function shortWalletFundingValid(fromDate,ids=[]){
   if(!ids.length)return true;
   const dates=walletFundingCheckDates(fromDate);
   const unique=[...new Set(ids)].filter(Boolean);
-  return dates.every(d=>freshCalculationPass(true,()=>unique.every(id=>Wallets.balanceAt(id,d)>=-0.005)));
+  for(let i=0;i<dates.length;i+=8){
+    if(!freshCalculationPass(true,()=>dates.slice(i,i+8).every(d=>
+      unique.every(id=>Wallets.balanceAt(id,d)>=-0.005))))return false;
+  }
+  return true;
 }
 
 function openShortTransfer(id="",action="out"){return readView(()=>openShortTransferRead(id,action));}
@@ -13871,15 +13875,24 @@ function walletFundingCheckDates(fromDate){
   });
   return [...dates].sort();
 }
+// Reuse invariant reservation, cycle and allocation lookups across dates.
+ // Bound the lifetime of full dated accounting results to a small batch.
+function fundingDateBatches(dates,work,batchSize=8){
+  const result=[];
+  for(let i=0;i<dates.length;i+=batchSize){
+    const chunk=dates.slice(i,i+batchSize);
+    const rows=freshCalculationPass(true,()=>chunk.map(work));
+    for(const row of rows)result.push(row);
+  }
+  return result;
+}
 function walletFundingSnapshots(dates,walletIds=[]){
-  // Each dated replay shares its internal calculations but is released before
-  // the next date; do not retain a full ledger result for every historical day.
-  return dates.map(date=>freshCalculationPass(true,()=>{
+  return fundingDateBatches(dates,date=>{
     const a=accounting(date);
     const result={date,saving:N(a.saving),pocket:N(a.raw.safe),uncovered:N(a.uncovered)};
     if(walletIds.length)result.wallets=Object.fromEntries(walletIds.map(id=>[id,Wallets.balanceAt(id,date)]));
     return result;
-  }));
+  });
 }
 function walletFundingRemainsCovered(before,after){
   return before.length===after.length&&before.every((prev,i)=>{
@@ -15360,9 +15373,33 @@ function openTxEditRead(id){
   editTxSheet.classList.add("show");
 }
 
+// Show immediate feedback; keep validation and the durable write in one task.
+let editSavePending=false;
 saveTxEdit.onclick=()=>{
+  if(editSavePending||saveTxEdit.disabled)return;
+  const id=editTxId.value;
+  editSavePending=true;
+  saveTxEdit.disabled=true;
+  saveTxEdit.textContent="正在保存…";
+  let started=false;
+  const run=()=>{
+    if(started)return;
+    started=true;
+    try{
+      if(editTxId.value===id&&editTxSheet.classList.contains("show"))saveTxEditNow();
+    }finally{
+      editSavePending=false;
+      saveTxEdit.disabled=false;
+      saveTxEdit.textContent="保存全部修改";
+    }
+  };
+  requestAnimationFrame(()=>setTimeout(run,0));
+  setTimeout(run,120);
+};
+function saveTxEditNow(){
   const t=S.tx.find(x=>x.id===editTxId.value);
   if(!t||!transactionEditable(t))return;
+  const projectAudit=window.prepareProjectEditAudit?.(t);
   // Preserve the original transaction before editing plan, date and allocations.
   const expenseOriginal=t.type==="expense"?{...t}:null;
   const incomeOriginal=t.type==="income"?{...t,alloc:{...(t.alloc||{})}}:null;
@@ -15384,7 +15421,7 @@ saveTxEdit.onclick=()=>{
 
   if(t.type==="income"){
     const {selected,plan,recurring,isExtra}=txIncomeEditSelection(t);
-    const draft=incomeEditDraft(t);
+    const draft=readView(()=>incomeEditDraft(t));
     const {amount,saving,next,billItems,bills,projects,repayments,lightPlans}=draft;
     if(amount<=0)return msg("请输入到账金额");
     if(draft.free< -0.005)return msg("本次收入分配超过到账金额，请减少预留金额");
@@ -15459,7 +15496,7 @@ saveTxEdit.onclick=()=>{
       living:0,
       safe:0
     };
-    const effective=effectiveIncomeAllocation(t);
+    const effective=readView(()=>effectiveIncomeAllocation(t));
     t.alloc.living=N(effective.living);
     t.alloc.bills=N(effective.bills);
     t.alloc.safe=N(effective.safe);
@@ -15778,6 +15815,10 @@ saveTxEdit.onclick=()=>{
   if(expenseOriginal){applySavingExpenseWalletAllocation(expenseOriginal,true);applySavingExpenseWalletAllocation(t);}
   t.editedAt=Date.now();
 
+  // The extension checks the proposed ledger before persistence. Failed edits
+  // never close the sheet, trigger a success toast or write a rollback.
+  if(projectAudit&&!window.validateProjectEditAudit(projectAudit))return;
+
   const reopenLivingHistory=returnToLivingHistory&&t.type==="living_settlement";
   returnToLivingHistory=false;
 
@@ -15789,7 +15830,7 @@ saveTxEdit.onclick=()=>{
   if(reopenLivingHistory){
     openPastLivingSettlements();
   }
-};
+}
 
 /* Spend */
 function openSpend(){return readView(()=>openSpendRead());}
@@ -16727,8 +16768,8 @@ if(startupStorageError)throw startupStorageError;
 activateMainTab("now");
 </script>
 <script src="./credit.js?v=10-212"></script>
-<script src="./project-transfer.js?v=10-215"></script>
-<script src="./project-wallet.js?v=10-212"></script>
+<script src="./project-transfer.js?v=10-216"></script>
+<script src="./project-wallet.js?v=10-216"></script>
 <script src="./project-savings.js?v=10-211"></script>
 <script src="./aa.js?v=10-212"></script>
 <script>
