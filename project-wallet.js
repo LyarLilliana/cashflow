@@ -101,11 +101,24 @@ function synchronizeHoldingTransfers(income){
   if(next===null)return false;
   const affected=[...new Set([...oldTransfers,...next].flatMap(t=>[t.fromAccountId,t.toAccountId]))];
   const baseline=[...new Set([income.date,td(),...previous.filter(t=>t.date>=income.date).map(t=>t.date)])].sort();
-  const before=affected.map(id=>({id,balance:baseline.map(d=>Wallets.balanceAt(id,d))}));
-  S.tx=previous.filter(t=>!(t.isIncomeHolding&&t.sourceIncomeId===income.id)).concat(next);
-  const valid=before.every(rec=>baseline.every((d,i)=>
-    Wallets.balanceAt(rec.id,d)>=Math.min(0,rec.balance[i])-0.005));
-  if(!valid)S.tx=previous;
+  // All accounts on a date share the same project reservation calculation.
+  // Keep the original row order for an unchanged holding to avoid replaying
+  // both sides of a physical transfer (and disturbing same-day checkpoints).
+  const same=oldTransfers.length===next.length&&next.every(t=>{
+    const old=oldTransfers.find(x=>x.id===t.id);
+    return old&&Object.keys(t).every(k=>old[k]===t[k]);
+  });
+  const snapshots=()=>fundingDateBatches(baseline,d=>
+    affected.map(id=>Wallets.balanceAt(id,d)));
+  let valid=true;
+  if(!same){
+    const before=affected.length?snapshots():[];
+    S.tx=previous.filter(t=>!(t.isIncomeHolding&&t.sourceIncomeId===income.id)).concat(next);
+    invalidateCalculationScope();
+    const after=affected.length?snapshots():[];
+    valid=before.every((row,i)=>row.every((value,j)=>after[i][j]>=Math.min(0,value)-0.005));
+  }
+  if(!valid){S.tx=previous;invalidateCalculationScope();}
   else if(Wallets.account(income.walletAccountId)){
     let changed=false;
     [...(income.alloc?.projects||[]),...(income.alloc?.lightPlans||[])].forEach(row=>{
