@@ -1,8 +1,8 @@
-const BUILD = "10-214";
-const CACHE = "safespend-v10-214-linked-income-management";
+const BUILD = "10-215";
+const CACHE = "safespend-v10-215-linked-deletion-validation";
 const ASSETS = [
   "./credit.js?v=10-212",
-  "./project-transfer.js?v=10-212",
+  "./project-transfer.js?v=10-215",
   "./project-wallet.js?v=10-212",
   "./project-savings.js?v=10-211",
   "./wallet-accounts.js?v=10-212",
