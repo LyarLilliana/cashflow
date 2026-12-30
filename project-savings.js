@@ -96,7 +96,7 @@ function orderedEvents(asOf=td()){
     return txStamp(a)-txStamp(b)||String(a.id).localeCompare(String(b.id));
   });
 }
-function snapshot(asOf=td()){
+function snapshotRead(asOf=td()){
   const funds={},light={},fallback={};
   S.projects.forEach(p=>{
     const id=defaultId(p.id);
@@ -161,6 +161,13 @@ function snapshot(asOf=td()){
     byAccount[id].light[lid]=R((byAccount[id].light[lid]||0)+R(n));
   }));
   return {funds,light,totals,byAccount};
+}
+// Wallet selectors, savings lists and historical validation all consume the
+// same immutable projection. Reuse it within the current read pass only;
+// the core scope rejects a replaced transaction array and clears on save.
+const memoizedSnapshot=startupMemo(snapshotRead,true);
+function snapshot(asOf=td()){
+  return readView(()=>memoizedSnapshot(asOf));
 }
 // For historical edits use the same before-transaction cutoff as the budget
 // engine. For new entries include existing movements through the payment date.
