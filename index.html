@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-213";
+  const build="10-214";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -8614,20 +8614,41 @@ function transactionActionAmountText(t){
   return "";
 }
 
+// Income-generated savings movements are views of one receipt, not independent transactions.
+function managementIncomeRoot(t){
+  if(!t?.isIncomeHolding)return t;
+  return S.tx.find(x=>x.type==="income"&&x.id===t.sourceIncomeId)||null;
+}
+function incomeManagementLinked(t){
+  if(t?.type!=="income")return [];
+  return S.tx.filter(x=>x.isIncomeHolding&&x.sourceIncomeId===t.id);
+}
+function incomeManagementDescription(t){
+  if(t?.type!=="income")return "";
+  const links=incomeManagementLinked(t);
+  const parts=[];
+  if(links.length)parts.push(`联动转存 ${links.length} 笔（${M(sm(links,x=>N(x.amount)))}）`);
+  if(N(t.alloc?.saving)>0.005)parts.push(`储蓄分配 ${M(t.alloc.saving)}`);
+  return parts.join("；");
+}
 function openTxActions(id){
-  const t=S.tx.find(x=>x.id===id);
-  if(!t)return;
+  const selected=S.tx.find(x=>x.id===id);
+  if(!selected)return;
+  const t=managementIncomeRoot(selected);
+  if(!t)return msg("未找到关联收入，请核对原始流水");
 
-  txActionId.value=id;
+  txActionId.value=t.id;
   txActionName.textContent=transactionActionTitle(t);
   txActionMeta.textContent=[
     historyTxDate(t),
-    transactionActionAmountText(t)
+    transactionActionAmountText(t),
+    selected!==t?"当前为联动转存，管理整笔收入":"",
+    incomeManagementDescription(t)
   ].filter(Boolean).join(" · ");
 
   txActionEditBtn.style.display=transactionEditable(t)?"":"none";
   const aaResolved=t.aaId&&(S.aaEntries||[]).some(a=>a.id===t.aaId&&a.resolution);
-  txActionDeleteBtn.style.display=aaResolved||t.type==="aa_resolution"||t.isIncomeHolding?"none":"";
+  txActionDeleteBtn.style.display=aaResolved||t.type==="aa_resolution"?"none":"";
   txActionSheet.classList.add("show");
 }
 
@@ -8650,7 +8671,10 @@ txActionDeleteBtn.onclick=()=>{
    AA.deleteEntry(t.aaId);
    return;
  }
- if(!confirm(`删除“${transactionActionTitle(t)}”这条流水？`))return;
+ const linked=incomeManagementDescription(t);
+ if(!confirm(linked
+   ?`删除“${transactionActionTitle(t)}”及其联动储蓄记录？\n${linked}\n原收入及自动生成的转存将一起撤销，独立流水保留。`
+   :`删除“${transactionActionTitle(t)}”这条流水？`))return;
 
   closeSheet("txActionSheet");
 
@@ -16181,6 +16205,22 @@ function removeTx(id){
       return msg("这笔专项挪用已有补回或核销记录。请先调整相关记录，再删除原消费");
   }
 
+  // Validate the short-account credit before changing the receipt or its plan.
+  // A locked saving allocation belongs to the income itself, not a separate deposit.
+  if(target.type==="income"&&target.alloc?.savingDestination==="short"&&target.alloc?.savingShortAccountId){
+    const shortId=target.alloc.savingShortAccountId;
+    const original=S.tx;
+    let valid=false;
+    try{
+      S.tx=original.filter(x=>x.id!==id&&!(x.isIncomeHolding&&x.sourceIncomeId===id));
+      invalidateCalculationScope();
+      valid=shortLedgerValid(shortId);
+    }finally{
+      S.tx=original;
+      invalidateCalculationScope();
+    }
+    if(!valid)return msg("这笔收入联动的短期储蓄已有后续取用，请先调整后续流水");
+  }
   if(target.type==="income"&&target.planId){
     const samePlan=S.tx.filter(x=>x.type==="income"&&x.planId===target.planId&&x.id!==id)
       .sort((a,b)=>a.date===b.date?txStamp(a)-txStamp(b):a.date.localeCompare(b.date));
@@ -16245,7 +16285,7 @@ function removeTx(id){
   scheduleRender();
 
   if(target.type==="income"){
-    msg("收入记录已删除；基础生活覆盖和固定账单预留已重新计算");
+    msg("收入及联动储蓄、转存记录已删除；相关余额和预留已重新计算");
   }else if(target.type==="living_settlement"){
     msg(target.livingShortSpendId?"基础生活结算已撤销，实际储蓄付款流水仍保留":"基础生活结算已撤销，今日预留已恢复");
   }else if(target.type==="living_batch"){
