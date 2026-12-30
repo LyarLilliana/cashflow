@@ -1,11 +1,11 @@
-const BUILD = "10-218";
-const CACHE = "safespend-v10-218-income-reserves";
+const BUILD = "10-219";
+const CACHE = "safespend-v10-219-deposit-sources";
 const ASSETS = [
   "./credit.js?v=10-212",
   "./project-transfer.js?v=10-216",
   "./project-wallet.js?v=10-216",
   "./project-savings.js?v=10-217",
-  "./wallet-accounts.js?v=10-212",
+  "./wallet-accounts.js?v=10-219",
   "./aa.js?v=10-212",
   "./manifest.webmanifest",
   "./apple-touch-icon.png",
@@ -83,3 +83,4 @@ self.addEventListener("fetch", event => {
     }
   })());
 });
+
