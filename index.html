@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-219";
+  const build="10-220";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -5064,7 +5064,7 @@ function accounting(asOf=td()){
       // Explicit transfer amounts and wallet movements are already recorded.
       // Before the first absolute checkpoint, preserve legacy replay. After it,
       // do not consume the same ordinary funds twice or borrow from future income.
-      const requested=Math.max(0,amount-pocketPart-externalPart);
+      const requested=Math.max(0,amount-pocketPart-externalPart-N(t.channelPortion));
       const savingDraw=t.direction==="in"
         ?(pocketOnlyEvent(t)?requested:ordinaryCheckpoint?Math.min(requested,Math.max(0,saving)):requested):0;
       const fundingGap=t.direction==="in"?Math.max(0,requested-savingDraw):0;
@@ -8427,13 +8427,14 @@ function txHtml(t,del=false,edit=false,effects=null){
     const account=t.type==="saving_to_project"?(S.projects.find(p=>p.id===t.projectId)?.name||"专项"):shortSavingsAccountLabel(t.shortAccountId);
     const externalPart=move&&t.direction==="in"?Math.min(N(t.amount),Math.max(0,N(t.externalPortion))):0;
     const pocketPart=move&&t.direction==="in"?Math.min(N(t.amount)-externalPart,Math.max(0,N(t.pocketPortion))):0;
-    const ordinaryPart=move&&t.direction==="in"?Math.max(0,N(t.amount)-pocketPart-externalPart):0;
+    const ordinaryPart=move&&t.direction==="in"?Math.max(0,N(t.amount)-pocketPart-externalPart-N(t.channelPortion)):0;
     const fundingParts=[
+      N(t.channelPortion)>0?"支付账户余额 "+M(t.channelPortion):"",
       ordinaryPart>0?"普通储蓄 "+M(ordinaryPart):"",
       pocketPart>0?"日常支出 "+M(pocketPart):"",
       externalPart>0?"历史外部资产 "+M(externalPart):""
     ].filter(Boolean);
-    const fundingMeta=fundingParts.length>1||externalPart>0?" · "+fundingParts.join(" + "):"";
+    const fundingMeta=fundingParts.length>1||externalPart>0||N(t.channelPortion)>0?" · "+fundingParts.join(" + "):"";
     const walletFrom=Wallets.account(t.walletFromAccountId)?.name||"";
     const walletTo=Wallets.account(t.walletToAccountId)?.name||"";
     const walletMeta=walletFrom?" · 从"+walletFrom+"转出":walletTo?" · 转回"+walletTo:"";
@@ -10264,9 +10265,10 @@ function savingChangeEvents(){
     if(t.type==="short_transfer"){
       const pocket=Math.max(0,N(t.pocketPortion));
       const external=t.direction==="in"?Math.min(N(t.amount)-pocket,Math.max(0,N(t.externalPortion))):0;
-      const saving=t.direction==="in"?Math.max(0,N(t.amount)-pocket-external):0;
-      const label=external>0?"历史资产转入":pocket>0?"合并可用资金转入":"储蓄余额转入";
+      const saving=t.direction==="in"?Math.max(0,N(t.amount)-pocket-external-N(t.channelPortion)):0;
+      const label=N(t.channelPortion)>0?"支付账户转入":external>0?"历史资产转入":pocket>0?"合并可用资金转入":"储蓄余额转入";
       const parts=[
+        N(t.channelPortion)>0?"支付账户余额 "+M(t.channelPortion):"",
         saving>0?"普通储蓄 "+M(saving):"",
         pocket>0?"日常支出 "+M(pocket):"",
         external>0?"此前持有的外部资产 "+M(external):""
@@ -11733,7 +11735,7 @@ function shortWalletAccountOptions(selected="",date=td()){
 function shortWalletTransferSourcePart(t){
   if(t?.type!=="short_transfer"||t.direction!=="in")return 0;
   const amount=Math.max(0,N(t.amount));
-  return Math.max(0,amount-Math.max(0,N(t.pocketPortion))-Math.max(0,N(t.externalPortion)));
+  return Math.max(0,amount-Math.max(0,N(t.pocketPortion))-Math.max(0,N(t.externalPortion))-Math.max(0,N(t.channelPortion)));
 }
 // Debit explicit ordinary-savings spending from its actual holding channel.
 function applySavingExpenseWalletAllocation(t,reverse=false){
@@ -11861,6 +11863,12 @@ function openShortTransferRead(id="",action="out"){
   updateShortTransferHint();syncDateDisplays(shortTransferSheet);
   shortTransferSheet.classList.add("show");
 }
+function shortChannelSplit(amount,available){
+  const cents=Math.round(amount*100);
+  const saving=Math.min(cents,Math.round(available.saving*100));
+  const pocket=Math.min(cents-saving,Math.round(available.pocket*100));
+  return {saving:saving/100,pocket:pocket/100,channel:(cents-saving-pocket)/100};
+}
 function updateShortTransferHint(){return readView(()=>updateShortTransferHintRead());}
 function updateShortTransferHintRead(){
   const date=shortTransferDate.value||td();
@@ -11879,9 +11887,9 @@ function updateShortTransferHintRead(){
   const amount=Math.max(0,Math.round(N(shortTransferAmount.value)*100)/100);
   const channel=wallet?shortFormRead(shortTransferSheet,date,"wallet:"+wallet.id,()=>Wallets.balanceAt(wallet.id,date)):0;
   const walletLabel=wallet?`，${wallet.name} ${M(channel)}${amount>0?` → ${M(channel+(action==="in"?-amount:amount))}`:""}`:"";
-  const split=action==="in"?combinedSavingSplit(amount,shortFormRead(shortTransferSheet,date,"available",()=>combinedSavingsAvailable(date))):null;
-  const splitHint=split&&amount>0?` 零花钱 ${M(split.pocket)}。${split.valid?"":"可用预算不足。"}`:"";
-  const note=action==="move"?"储蓄账户直接调拨，支付渠道及零花钱保持原额":action==="in"?"从零花钱转入；支付渠道扣除全额":action==="out"?"到账渠道增加全额，可继续转账":action==="interest"?"仅登记到账收益":"属于主动储蓄取用，同时记录消费";
+  const split=action==="in"?shortChannelSplit(amount,shortFormRead(shortTransferSheet,date,"available",()=>combinedSavingsAvailable(date))):null;
+  const splitHint=split&&amount>0?` 零花钱计入 ${M(split.pocket)}，其他渠道资金 ${M(split.channel)}。`:"";
+  const note=action==="move"?"储蓄账户直接调拨，支付渠道及零花钱保持原额":action==="in"?"可转金额以所选支付账户当日余额为准":action==="out"?"到账渠道增加全额，可继续转账":action==="interest"?"仅登记到账收益":"属于主动储蓄取用，同时记录消费";
   shortTransferHint.textContent=`${date} 锁定账户余额 ${M(balance)}${walletLabel}。 ${note}。${splitHint}`+(date>td()?" 未来日期到期后才更新余额。":"");
 }
 shortTransferAccount.addEventListener("change",updateShortTransferHint);
@@ -11896,8 +11904,11 @@ saveShortTransfer.onclick=()=>{
   if(!activeShortAccounts().some(a=>a.id===accountId))return msg("请选择储蓄账户");
   if(!shortDecimal(shortTransferAmount.value)||!Number.isFinite(amount)||amount<=0)return msg("请输入有效金额");
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return msg("请选择有效日期");
-  const split=action==="in"?combinedSavingSplit(amount,combinedSavingsAvailable(date)):null;
-  if(split&&!split.valid)return msg(`该日期可转入 ${M(combinedSavingsAvailable(date).total)}`);
+  const split=action==="in"?shortChannelSplit(amount,combinedSavingsAvailable(date)):null;
+  if(split&&Wallets.account(shortTransferWallet.value)){
+    const balance=Wallets.balanceAt(shortTransferWallet.value,date);
+    if(Math.round(amount*100)>Math.round(balance*100))return msg(`${Wallets.account(shortTransferWallet.value).name} 当日可转入 ${M(Math.max(0,balance))}`);
+  }
   if(action!=="in"&&action!=="interest"&&amount>shortAccountBalance(accountId,date)+0.005)
     return msg(`该日账户余额为 ${M(Math.max(0,shortAccountBalance(accountId,date)))}`);
   if(action==="move"){
@@ -11921,13 +11932,14 @@ saveShortTransfer.onclick=()=>{
     const walletId=shortTransferWallet.value;
     if(!Wallets.account(walletId))return msg("请选择实际支付渠道；储蓄账户之间转账请使用直接调拨");
     if(walletId)t[action==="in"?"walletFromAccountId":"walletToAccountId"]=walletId;
-    if(split){t.pocketPortion=split.pocket;t.savingPortion=split.saving;t.fundingMode="combined";}
+    if(split){t.pocketPortion=split.pocket;t.savingPortion=split.saving;t.channelPortion=split.channel;t.fundingMode="channel";}
   }
   const priorDates=walletFundingCheckDates(date);
-  const priorBudget=walletFundingSnapshots(priorDates);
+  const priorBudget=split?null:walletFundingSnapshots(priorDates);
   S.tx.push(t);
-  if(!shortLedgerValid(accountId)
-    ||!walletFundingRemainsCovered(priorBudget,walletFundingSnapshots(priorDates))
+  invalidateCalculationScope();
+  if(!shortLedgerValid(accountId,date)
+    ||(priorBudget&&!walletFundingRemainsCovered(priorBudget,walletFundingSnapshots(priorDates)))
     ||!shortWalletFundingValid(date,[t.walletFromAccountId])){
     S.tx=S.tx.filter(x=>x.id!==t.id);
     return msg("转账后的账户余额或后续资金不足，请核对来源、日期与金额");
@@ -15743,8 +15755,13 @@ function saveTxEditNow(){
     t.note=document.getElementById("editShortNote").value.trim();
     if(inTransfer){
       t.pocketPortion=pocketAmount;
-      t.savingPortion=Math.round((amount-pocketAmount)*100)/100;
-      t.fundingMode=pocketAmount>0?"combined":"saving";
+      if(previous.fundingMode==="channel"){
+        t.savingPortion=Math.min(N(previous.savingPortion),Math.round((amount-pocketAmount)*100)/100);
+        t.channelPortion=Math.round((amount-pocketAmount-t.savingPortion)*100)/100;
+      }else{
+        t.savingPortion=Math.round((amount-pocketAmount)*100)/100;
+        t.fundingMode=pocketAmount>0?"combined":"saving";
+      }
     }
     if(t.type==="short_transfer"){
       const walletId=document.getElementById("editShortWallet").value;
