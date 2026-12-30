@@ -327,17 +327,29 @@ transactionSearchText=function(t){
     return normalizeHistorySearch(`专项 资金 调拨 转账 内部转移 ${label(t.fromProjectId)} ${targetName(t)} ${t.amount} ${t.note||""} ${t.date}`);
   return originalSearch(t);
 };
-// Editing other records may reduce an earlier funding source. Preserve already-booked transfers.
-const originalSaveTx=saveTxEdit.onclick;
-saveTxEdit.onclick=function(e){
-  const snapshot=JSON.stringify(S);
-  const result=originalSaveTx.call(this,e);
-  if(!allTransfersCovered()){
-    S=JSON.parse(snapshot);
-    save();scheduleRender();
-    msg("修改影响了已登记的专项调拨，请先调整关联调拨记录");
-  }
-  return result;
+// Audit proposed changes before the durable write, not after the save.
+function editTransferAudit(){
+  return freshCalculationPass(true,()=>{
+    const effects=accounting(td()).effects||{};
+    return {shortfalls:Object.fromEntries(S.tx.filter(t=>t.type==="project_transfer")
+      .map(t=>[t.id,N(effects[t.id]?.projectTransferShortfall)])),
+      targetsValid:savingsTargetsValid()};
+  });
+}
+window.prepareProjectEditAudit=function(t){
+  if(!S.tx.some(x=>x.type==="project_transfer"))return null;
+  return {snapshot:JSON.stringify(S),before:editTransferAudit()};
+};
+window.validateProjectEditAudit=function(audit){
+  const after=editTransferAudit();
+  const valid=Object.entries(after.shortfalls).every(([id,value])=>
+    value<=N(audit.before.shortfalls[id])+.005)
+    &&(!audit.before.targetsValid||after.targetsValid);
+  if(valid)return true;
+  S=JSON.parse(audit.snapshot);
+  invalidateCalculationScope();
+  msg("修改会增加独立专项调拨的资金缺口，请先调整关联记录");
+  return false;
 };
 const originalSaveProject=saveProjectEdit.onclick;
 saveProjectEdit.onclick=function(e){
