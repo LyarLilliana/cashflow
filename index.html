@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-220";
+  const build="10-221";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -11451,11 +11451,7 @@ function renderBankDepositReminder(){
   bankReminderGap.style.color=r.ready?"var(--accent)":"inherit";
   bankReminderProgress.style.width=`${r.progress}%`;
   bankReminderReady.style.display=r.ready?"":"none";
-  const canDeposit=(S.paymentAccounts||[]).some(a=>Wallets.balance(a.id)>=.005)||activeShortAccounts().some(a=>shortAccountBalance(a.id)>=.005)||(!pocketOnlyAt()&&ordinarySavingsAvailable()>=.005);
-  bankReminderNowCard.style.display=canDeposit?"":"none";
-  bankReminderNowTitle.textContent="将已有储蓄转为银行存款";
-  bankReminderNowMeta.textContent="选择来源账户及转存金额";
-  bankReminderNowBtn.style.display="";
+  bankReminderNowCard.style.display=r.ready?"":"none";
 
   if(!r.enabled){
     bankReminderHint.textContent="";
