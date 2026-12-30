@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-212";
+  const build="10-213";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -3107,7 +3107,8 @@ button,[role="button"],summary{touch-action:manipulation}
       <div class="explainRow"><span id="sumLivingLabel">基础生活</span><strong id="sumLiving">¥0</strong></div>
       <div class="explainRow"><span id="sumBillsLabel">固定账单</span><strong id="sumBills">¥0</strong></div>
       <div class="explainRow"><span>专项 / 近期计划</span><strong id="sumProjects">¥0</strong></div>
-      <div class="explainRow total"><span>零花钱 / 真正可以自由花</span><strong id="sumSafe">¥0</strong></div>
+      <div class="explainRow" id="sumNewPocketRow"><span>本次收入分配后零花钱</span><strong id="sumNewPocket">¥0</strong></div>
+      <div class="explainRow total"><span id="sumSafeLabel">本周期零花钱</span><strong id="sumSafe">¥0</strong></div>
     </div>
     <div class="note" id="incomeWarning" style="margin-top:8px"></div>
     <div class="actions">
@@ -4991,7 +4992,11 @@ function accounting(asOf=td()){
     if(t.type==="cycle_close_saving"){
       if(pocketOnlyEvent(t)){
         // Positive cash remains pocket money. The incoming receipt still owns the new cycle.
-        effects[t.id]={cycleCloseSaving:0,cycleCloseSourceBalance:N(raw.safe),cycleClosePocketOffset:0};
+        // The global free-wallet ledger can include years of retained cash.
+        // Never feed that cumulative balance into a single reporting segment.
+        const source=S.tx.find(x=>x.id===t.sourceIncomeId);
+        const signed=source?N(cyclePocketSnapshot(source,effects,t.date,t._sortStamp??null).pocketBalance):0;
+        effects[t.id]={cycleCloseSaving:0,cycleCloseSourceBalance:signed,cycleClosePocketOffset:0};
         return;
       }
       const source=S.tx.find(x=>x.id===t.sourceIncomeId);
@@ -12635,7 +12640,7 @@ function syncIncomeFromPlanRead(){
     incSaving.value=planSavings(p,p.amount);
 
     if(isRecurringPlan(p)){
-      const ownNext=nextAfter(p.nextDate||td(),p.freq);
+      const ownNext=nextIncomeDateForReceipt(p,incomeReceivedDate());
       incNextDate.value=ownNext||"";
       incNextDate.disabled=false;
     }else{
@@ -12673,6 +12678,9 @@ function syncIncomeFromPlanRead(){
     markIncomePending.disabled=true;
   }
 
+  // This handler runs on a later frame on iOS, after the generic click
+  // observer has already synchronized the date overlay.
+  syncDateDisplays(incomeSheet);
   recalcIncome();
   refreshIncomeSavingDestination();
 }
@@ -12820,6 +12828,29 @@ function projectSuggestionInputs(){
   );
 }
 function incomeReceivedDate(){return document.getElementById("incReceivedDate")?.value||td();}
+function nextIncomeDateForReceipt(plan,start){
+  if(!isRecurringPlan(plan))return "";
+  // A receipt on or after its scheduled date advances to the first subsequent
+  // occurrence. Early receipts consume the upcoming scheduled occurrence.
+  let next=nextAfter(plan.nextDate||start,plan.freq);
+  while(next&&next<=start)next=nextAfter(next,plan.freq);
+  return next;
+}
+function previousIncomePocketContext(plan,start){
+  if(!isRecurringPlan(plan))return {previous:null,previousPocket:0,availableCarry:0};
+  const rows=cycleIncomeRows().filter(t=>t.date<=start);
+  const previous=rows[rows.length-1]||null;
+  if(!previous)return {previous:null,previousPocket:0,availableCarry:0};
+  const ledger=accounting(start);
+  // Keep the immediately preceding handover distinct from all accumulated
+  // cash and from the separate plan-window reporting selection.
+  const previousPocket=Math.round(N(cyclePocketSnapshot(previous,ledger.effects,start,Infinity).pocketBalance)*100)/100;
+  const availableCarry=Math.min(Math.max(0,previousPocket),Math.max(0,N(ledger.raw.safe)));
+  return {previous,previousPocket,availableCarry};
+}
+function incomeAllocationFits(safe,recurring,carry,availableCarry){
+  return safe>=-.005||(recurring&&carry&&safe+availableCarry>=-.005);
+}
 function incomeFormContext(){
   const plan=S.incomePlans.find(x=>x.id===incPlan.value);
   const start=incomeReceivedDate(),next=incNextDate.value;
@@ -12829,9 +12860,7 @@ function incomeFormContext(){
     const end=incomeDeductionWindowEnd(plan,next,start);
     const lp=livingPreviewForIncome(plan,end,livingEnabled,start);
     const billsList=billsEnabled&&end?dueBillsBetween(start,end):[];
-    const previous=plan&&isRecurringPlan(plan)?openCycleIncomes(start).slice(-1)[0]:null;
-    const previousPocket=previous?N(cyclePocketSnapshot(previous,accounting().effects,start).pocketBalance):0;
-    return {plan,start,end,lp,billsList,previous,previousPocket};
+    return {plan,start,end,lp,billsList,...previousIncomePocketContext(plan,start)};
   });
 }
 function recalcIncome(){return readView(()=>recalcIncomeRead());}
@@ -12870,7 +12899,7 @@ function recalcIncomeRead(){
 function recalcIncomeSummary(){return readView(()=>recalcIncomeSummaryRead());}
 function recalcIncomeSummaryRead(){
   const amount=N(incAmount.value),saving=incSavingDestination.value==="ordinary"?0:N(incSaving.value);
-  const {plan:p,lp,billsList,previous,previousPocket}=incomeFormContext();
+  const {plan:p,lp,billsList,previous,previousPocket,availableCarry}=incomeFormContext();
   const living=N(lp.amount);
   const bills=sm(billsList,x=>x.amount);
   const projects=[...document.querySelectorAll(".projectContrib")]
@@ -12899,15 +12928,26 @@ function recalcIncomeSummaryRead(){
   const rollover=document.getElementById("incPocketRollover");
   document.getElementById("incPocketRolloverRow").style.display=previous?"":"none";
   document.getElementById("incPreviousPocket").textContent=M(previousPocket);
-  const opening=safe+(previous&&rollover.value==="carry"?previousPocket:0);
+  const carry=!!previous&&rollover.value==="carry";
+  const opening=safe+(carry?previousPocket:0);
+  document.getElementById("sumNewPocketRow").style.display=carry?"":"none";
+  const newPocket=document.getElementById("sumNewPocket");
+  newPocket.textContent=M(safe);
+  newPocket.style.color=safe<-.005?"var(--danger)":"inherit";
+  document.getElementById("sumSafeLabel").textContent=carry?"结转后本周期零花钱":"本次收入分配后零花钱";
   sumSafe.textContent=M(opening);
   sumSafe.style.color=opening<=0?"var(--danger)":"var(--accent)";
+  const savingLabel=incSaving.closest("div")?.querySelector("label");
+  if(savingLabel)savingLabel.textContent=incSavingDestination.value==="ordinary"?"计划优先储蓄（留在零花钱）":"本次优先储蓄";
 
   const scheduledDate=p?.nextDate||"";
   const pending=p&&isRecurringPlan(p)?pendingIncomeForPlan(p.id,scheduledDate):null;
 
-  if(safe<0){
-    incomeWarning.textContent=`这笔收入完成计划分配后，零花钱为 ${M(safe)}。负数会保留并标红。`;
+  const fits=incomeAllocationFits(safe,!!(p&&isRecurringPlan(p)),carry,availableCarry);
+  if(safe<-.005){
+    incomeWarning.textContent=fits
+      ?`本次收入不足 ${M(-safe)}，由上一周期实际可结转余额补足。`
+      :`本次分配超出到账金额 ${M(-safe)}${carry?"，上一周期可用于补足的金额仅 "+M(availableCarry):""}。请减少预留金额。`;
   }else if(pending){
     incomeWarning.textContent=`原定 ${pending.scheduledDate} 到账，已于 ${pending.pendingRecordedDate||pending.date} 记录为暂未到账。实际到账后直接点“确认到账并分配”即可更新这条记录。`;
   }else{
@@ -12932,7 +12972,13 @@ function scheduleIncomeCalculation(full){
 [incAmount,incSaving].forEach(x=>x.addEventListener("input",()=>scheduleIncomeCalculation(false)));
 incSavingDestination.addEventListener("change",()=>scheduleIncomeCalculation(false));
 incNextDate.addEventListener("input",()=>scheduleIncomeCalculation(true));
-document.getElementById("incReceivedDate").addEventListener("change",()=>scheduleIncomeCalculation(true));
+document.getElementById("incReceivedDate").addEventListener("change",()=>{
+  const plan=S.incomePlans.find(x=>x.id===incPlan.value);
+  if(isRecurringPlan(plan)&&(!incNextDate.value||incNextDate.value<=incomeReceivedDate()))
+    incNextDate.value=nextIncomeDateForReceipt(plan,incomeReceivedDate());
+  syncDateDisplays(incomeSheet);
+  scheduleIncomeCalculation(true);
+});
 [incDeductLiving,incDeductBills].forEach(x=>x.addEventListener("change",()=>scheduleIncomeCalculation(true)));
 document.getElementById("incPocketRollover").addEventListener("change",()=>scheduleIncomeCalculation(false));
 
@@ -13020,7 +13066,12 @@ function saveIncomeNow(token){
   const safe=amount-saving-living-bills-ps-lps;
   if(repayments.some(x=>x.amount>projectRepayPending(x.projectId)+0.005))
     return resetIncomeSaveButton("专项补回金额超过待补回余额");
-  if(safe<-0.005)return resetIncomeSaveButton("本次收入分配超过实际到账金额，请减少预留或补回金额");
+  const carry=recurring&&document.getElementById("incPocketRollover").value==="carry";
+  if(safe<-.005){
+    const {availableCarry}=previousIncomePocketContext(plan,start);
+    if(!incomeAllocationFits(safe,recurring,carry,availableCarry))
+      return resetIncomeSaveButton("本次分配超出到账金额且可结转余额不足，请减少预留或补回金额");
+  }
   if([...projects,...repayments,...lightPlans].some(x=>!S.variableSavingsAccounts?.some(a=>a.id===x.holdingVariableAccountId)))
     return resetIncomeSaveButton("请在储蓄页的可变动账户中选择实际存放账户");
   if([...projects,...repayments,...lightPlans].some(x=>x.holdingAccountId&&!Wallets.account(x.holdingAccountId)))
@@ -13063,9 +13114,9 @@ function saveIncomeNow(token){
   if(plan){
     if(plan.freq==="none")plan.nextDate="";
     else{
-      let nd=nextAfter(plan.nextDate||td(),plan.freq);
-      while(nd&&nd<=td())nd=nextAfter(nd,plan.freq);
-      plan.nextDate=nd;
+      // The date shown, used for deductions, stored in the receipt and
+      // advanced in the plan must be the same user-confirmed value.
+      plan.nextDate=next;
     }
   }
   if(recurring&&start<td())rebindReceiptDateCycles(priorCycleRows);
