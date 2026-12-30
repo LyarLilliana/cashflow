@@ -6001,6 +6001,7 @@ function syncLivingSettlementTotalsRead(){
   const knownIncomeIds=new Set(incomeRows.map(t=>t.id));
   const incomeById=new Map(incomeRows.map(t=>[t.id,t]));
   const cycleIncomes=cycleIncomeRows();
+  const orphanedAuto=new Set();
   const beforeById=new Map(),settlements=[];
   S.tx.forEach(t=>{
     if(t.type==="expense"&&(t.bucket==="safe"||t.bucket==="living")
@@ -6015,12 +6016,20 @@ function syncLivingSettlementTotalsRead(){
     if(info.covered){
       t.allowance=N(info.allowance);
       if(t.sourceIncomeId!==info.incomeId)t.sourceIncomeId=info.incomeId;
-    }else if(oldSource?.deductLiving===false){
+    }else if(t.sourceIncomeId&&!oldSource&&t.autoSettled){
+      orphanedAuto.add(t.id);
+      return;
+    }else if((t.sourceIncomeId&&!oldSource)||oldSource?.deductLiving===false){
       t.allowance=0;t.sourceIncomeId="";
     }
     if(!t.autoSettled&&t.manualActualSpent===undefined)t.manualActualSpent=N(t.actualSpent);
     settlements.push(t);
   });
+  if(orphanedAuto.size){
+    S.tx=S.tx.filter(t=>!orphanedAuto.has(t.id));
+    invalidateCalculationScope();
+    changed=true;
+  }
   const hasAutoSettlements=settlements.some(t=>t.autoSettled);
   const dailyCover=hasAutoSettlements?dailyExpenseLivingCoverMap():null;
   settlements.forEach(t=>{
@@ -16324,7 +16333,7 @@ function removeTx(id){
     S.tx=previousTx;
     return msg("这笔储蓄已被后续取用或转存，请先调整后续记录");
   }
-  if(target.type==="living_batch")syncLivingSettlementTotals();
+  if(target.type==="living_batch"||target.type==="income")syncLivingSettlementTotals();
   if(target.type==="pocket_to_saving")applyPocketOrdinaryWalletAllocation(target,true);
   if(target.type==="income")applyIncomeOrdinaryWalletAllocation(target,true);
   if(target.type==="expense")applySavingExpenseWalletAllocation(target,true);
@@ -16758,6 +16767,10 @@ const memoizedCurrentCycleStats=startupMemo(currentCycleStats,true);
 currentCycleStats=function(){return readView(()=>memoizedCurrentCycleStats());};
 const originalBal=bal;
 bal=function(){return readView(()=>originalBal());};
+shortAccountBalance=startupMemo(shortAccountBalance,true);
+billSkipped=startupMemo(billSkipped,true);
+billCycleAmount=startupMemo(billCycleAmount,true);
+billAllocationHistoricallyReleased=startupMemo(billAllocationHistoricallyReleased,true);
 billPaidBeforeIncome=startupMemo(billPaidBeforeIncome);
 fallbackLivingDayRows=startupMemo(fallbackLivingDayRows);
 effectiveIncomeAllocation=startupMemo(effectiveIncomeAllocation,true);
