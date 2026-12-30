@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-216";
+  const build="10-217";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -4838,7 +4838,20 @@ function accounting(asOf=td()){
 
   const receiptRowsByDate=new Map();
   for(const receipt of cycleIncomeRows()){if(!receiptRowsByDate.has(receipt.date))receiptRowsByDate.set(receipt.date,[]);receiptRowsByDate.get(receipt.date).push(receipt);}
-  const receiptSegment=t=>(receiptRowsByDate.get(t.date)||[]).filter(r=>txStamp(r)<=(t._sortStamp??txStamp(t))).length;
+  // Sorting compares the same event many times. Compute its receipt segment,
+  // timestamp and same-day priority once per replay, without changing event order.
+  const orderKeys=new WeakMap();
+  const orderKey=t=>{
+    let key=orderKeys.get(t);
+    if(key)return key;
+    const stamp=t._sortStamp!==undefined?Number(t._sortStamp):txStamp(t);
+    const receiptStamp=t._sortStamp??txStamp(t);
+    let segment=0;
+    for(const r of receiptRowsByDate.get(t.date)||[])if(txStamp(r)<=receiptStamp)segment++;
+    key={stamp,segment,priority:accountingDayPriority(t),
+      phase:t.date===S.settings.pocketOnlyFrom?(t.type==="pocket_only_migration"?1:pocketOnlyEvent(t)?2:0):0};
+    orderKeys.set(t,key);return key;
+  };
   const datedTransactions=S.tx.map(t=>
     t.type==="living_settlement"&&t.coveredDate&&t.coveredDate!==t.date
       ?{...t,date:t.coveredDate}:t
@@ -4849,15 +4862,10 @@ function accounting(asOf=td()){
     .sort((a,b)=>{
       if(String(a.date)!==String(b.date))return String(a.date).localeCompare(String(b.date));
 
-      if(a.date===S.settings.pocketOnlyFrom){
-        const phase=t=>t.type==="pocket_only_migration"?1:pocketOnlyEvent(t)?2:0;
-        const delta=phase(a)-phase(b);if(delta)return delta;
-      }
-      const segmentA=receiptSegment(a),segmentB=receiptSegment(b);
-      if(segmentA!==segmentB)return segmentA-segmentB;
-      const pa=accountingDayPriority(a);
-      const pb=accountingDayPriority(b);
-      if(pa!==pb)return pa-pb;
+      const ka=orderKey(a),kb=orderKey(b);
+      if(ka.phase!==kb.phase)return ka.phase-kb.phase;
+      if(ka.segment!==kb.segment)return ka.segment-kb.segment;
+      if(ka.priority!==kb.priority)return ka.priority-kb.priority;
 
       // Open the new recurring cycle before allocating same-day extra income.
       if(a.type==="income"&&b.type==="income"){
@@ -4865,9 +4873,7 @@ function accounting(asOf=td()){
         if(aCycle!==bCycle)return aCycle?-1:1;
       }
 
-      const aa=a._sortStamp!==undefined?Number(a._sortStamp):txStamp(a);
-      const bb=b._sortStamp!==undefined?Number(b._sortStamp):txStamp(b);
-      if(aa!==bb)return aa-bb;
+      if(ka.stamp!==kb.stamp)return ka.stamp-kb.stamp;
       return String(a.id).localeCompare(String(b.id));
     });
 
@@ -16743,9 +16749,17 @@ lightPlanReserveUsageMap=startupMemo(lightPlanReserveUsageMap);
 dailyLivingBudgetInfo=startupMemo(dailyLivingBudgetInfo);
 dailyExpenseLivingCoverMap=startupMemo(dailyExpenseLivingCoverMap,true);
 matchedEarmarkedExpenseIds=startupMemo(matchedEarmarkedExpenseIds,true);
+// Every standalone ledger query gets a bounded read scope too. Previously
+// button validators calling accounting()/bal() directly missed the cache,
+// repeatedly rebuilding daily coverage, bill pools and income allocations.
 const memoizedAccounting=startupMemo(accounting,true);
-accounting=function(asOf=td()){return memoizedAccounting(asOf);};
-currentCycleStats=startupMemo(currentCycleStats,true);
+accounting=function(asOf=td()){return readView(()=>memoizedAccounting(asOf));};
+const memoizedCurrentCycleStats=startupMemo(currentCycleStats,true);
+currentCycleStats=function(){return readView(()=>memoizedCurrentCycleStats());};
+const originalBal=bal;
+bal=function(){return readView(()=>originalBal());};
+billPaidBeforeIncome=startupMemo(billPaidBeforeIncome);
+fallbackLivingDayRows=startupMemo(fallbackLivingDayRows);
 effectiveIncomeAllocation=startupMemo(effectiveIncomeAllocation,true);
 livingBatchOverrunMap=startupMemo(livingBatchOverrunMap);
 livingBatchAllocationRows=startupMemo(livingBatchAllocationRows);
@@ -16758,8 +16772,11 @@ projectGap=startupMemo(projectGap);
 projectAvail=startupMemo(projectAvail,true);
 projectRepayPending=startupMemo(projectRepayPending);
 projectCyclePlan=startupMemo(projectCyclePlan,true);
-Wallets.balance=startupMemo(Wallets.balance,true);
-Wallets.balanceAt=startupMemo(Wallets.balanceAt,true);
+const memoizedWalletBalanceAt=startupMemo(Wallets.balanceAt,true);
+// Normalize default dates and share one per-date result across balance() and
+// balanceAt(). Never retain a result after leaving the synchronous read scope.
+Wallets.balanceAt=function(id,asOf){return readView(()=>memoizedWalletBalanceAt(id,asOf));};
+Wallets.balance=function(id){return Wallets.balanceAt(id,td());};
 
 // Do not rewrite the whole local ledger on a clean launch.
 if(startupStorageError)throw startupStorageError;
@@ -16770,7 +16787,7 @@ activateMainTab("now");
 <script src="./credit.js?v=10-212"></script>
 <script src="./project-transfer.js?v=10-216"></script>
 <script src="./project-wallet.js?v=10-216"></script>
-<script src="./project-savings.js?v=10-211"></script>
+<script src="./project-savings.js?v=10-217"></script>
 <script src="./aa.js?v=10-212"></script>
 <script>
 // Paint the shell first. Reconcile and paint the current ledger on the next turn.
