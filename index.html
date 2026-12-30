@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-221";
+  const build="10-222";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -2420,6 +2420,42 @@ details[open]>summary .savingsFoldChevron::before,
 <style>
 #ordinaryLedgerDetails,#ordinaryTransferHomeCard,#ordinaryTransferSavingCard,.savingOverviewAssetRow:has(#savingOrdinaryCurrent),.summaryRow:has(#savingGrowthOrdinary){display:none!important}
 button,[role="button"],summary{touch-action:manipulation}
+
+/* Shared ledger layout */
+:root{--muted:#606d66;--shadow:0 2px 8px rgba(35,55,43,.045)}
+.app{padding-inline:clamp(12px,3.8vw,24px)}
+.topbar{padding-block:6px 16px}
+.panel>.section+.section{margin-top:20px}
+.panel .sectionHeader{margin-inline:1px}
+.panel .sectionTitle{line-height:1.35}
+.panel .card{border-radius:16px}
+#now .hero{padding:16px;background:linear-gradient(135deg,#f1f7f3,#fff 75%);border-color:#cdded4}
+#now .hero .explainRow{font-size:12px;line-height:1.5}
+.overviewStatsGrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.overviewStatsGrid .stat{border-radius:13px}
+.overviewStatsGrid .stat .k{font-size:12px}
+.txRow .txLeft{flex:1 1 auto;min-width:0}
+.txRow .txRight{flex:0 0 auto;text-align:right}
+.txRow .name,.txRow .meta{overflow-wrap:anywhere}
+.txRow .meta{line-height:1.5}
+.txRow .txAmount,.summaryRow strong,.savingsAccountSummaryEnd strong{font-variant-numeric:tabular-nums;white-space:nowrap}
+.sheetCard .sheetTitle{line-height:1.35;margin-bottom:16px}
+.sheetCard .formGrid label{line-height:1.4}
+.sheetCard .actions>button,.nav{min-height:44px}
+.nav{font-size:12px}
+:is(button,summary,input,select):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:600px){
+  .sheetCard .formGrid input:not([type=checkbox]):not([type=radio]):not([type=range]),
+  .sheetCard .formGrid select,#bankShortSourceRows :is(input,select){min-width:0;max-width:100%;min-height:44px;font-size:16px}
+}
+@media(max-width:360px){
+  .panel>.section+.section{margin-top:16px}
+  .sheetCard .formGrid{column-gap:7px}
+}
+@media(min-width:700px){
+  .sheetCard{padding-inline:24px}
+  .panel>.section+.section{margin-top:24px}
+}
 </style>
 </head>
 <body class="booting">
