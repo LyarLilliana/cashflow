@@ -4613,13 +4613,13 @@ function shortFlowForRange(start="",end=""){
   return {incoming,extraLocked,outgoing,interest,used,bank,projectRepay,projectReceived,balanceAdjustment,
     delta:incoming+extraLocked+projectReceived-outgoing+interest-used-bank+balanceAdjustment};
 }
-function shortLedgerValid(id){
+function shortLedgerValid(id,fromDate=""){
   const dates=new Set([td()]);
   S.tx.filter(t=>t.shortAccountId===id
     ||(t.type==="income"&&t.alloc?.savingDestination==="short"&&t.alloc?.savingShortAccountId===id))
     .forEach(t=>dates.add(t.date));
   S.deposits.filter(d=>bankShortSourceAmount(d,id)>0).forEach(d=>dates.add(d.startDate));
-  return [...dates].every(date=>shortAccountBalance(id,date)>=-0.005)
+  return [...dates].filter(date=>date>=fromDate).every(date=>shortAccountBalance(id,date)>=-0.005)
     &&(!deletedShortAccountId(id)||Math.abs(shortAccountBalance(id))<0.005);
 }
 function projectRepaymentTotals(projectId,excludeBorrowId=""){
@@ -11430,7 +11430,11 @@ function renderBankDepositReminder(){
   bankReminderGap.style.color=r.ready?"var(--accent)":"inherit";
   bankReminderProgress.style.width=`${r.progress}%`;
   bankReminderReady.style.display=r.ready?"":"none";
-  bankReminderNowCard.style.display=r.ready?"":"none";
+  const canDeposit=activeShortAccounts().some(a=>shortAccountBalance(a.id)>=.005)||(!pocketOnlyAt()&&ordinarySavingsAvailable()>=.005);
+  bankReminderNowCard.style.display=canDeposit?"":"none";
+  bankReminderNowTitle.textContent="将已有储蓄转为银行存款";
+  bankReminderNowMeta.textContent="选择来源账户及转存金额";
+  bankReminderNowBtn.style.display="";
 
   if(!r.enabled){
     bankReminderHint.textContent="";
@@ -11451,14 +11455,12 @@ function renderBankDepositReminder(){
 
 function openBankDepositFromReminder(){
   const r=bankReminderState();
-  if(!r.enabled)return msg("请先设置银行转存提醒额度");
-  if(!r.ready)return msg(`实际已存金额距离可执行转存还差 ${M(r.actualGap)}`);
   openBankDeposit();
   const accounts=activeShortAccounts().map(a=>({accountId:a.id,amount:Math.max(0,Math.round(shortAccountBalance(a.id)*100))}))
     .filter(a=>a.amount>0).sort((a,b)=>b.amount-a.amount);
   if(accounts.length){
     bankDepositSource.value="short";
-    let remaining=Math.round(r.threshold*100);
+    let remaining=r.ready?Math.round(r.threshold*100):accounts.reduce((sum,a)=>sum+a.amount,0);
     const rows=[];
     for(const a of accounts){
       const cents=Math.min(remaining,a.amount);
@@ -11469,7 +11471,7 @@ function openBankDepositFromReminder(){
     renderBankShortSourceRows(rows);
   }else{
     bankDepositSource.value="existing";
-    bankDepositPrincipal.value=Math.min(r.threshold,Math.max(0,ordinarySavingsAvailable()));
+    bankDepositPrincipal.value=Math.min(r.ready?r.threshold:Infinity,Math.max(0,ordinarySavingsAvailable()));
   }
   refreshBankDepositForm();
 }
@@ -14341,7 +14343,8 @@ saveBankDeposit.onclick=()=>{
     S.deposits.push({id:createdId,...record});
   }
   const ledgerAccountIds=new Set([...shortSources,...bankShortSources(original)].map(x=>x.accountId));
-  if([...ledgerAccountIds].some(id=>!shortLedgerValid(id))){
+  const affectedFrom=original && original.startDate<startDate ? original.startDate : startDate;
+  if([...ledgerAccountIds].some(id=>!shortLedgerValid(id,affectedFrom))){
     if(original){const i=S.deposits.findIndex(x=>x.id===id);if(i>=0)S.deposits[i]=original;}
     else S.deposits=S.deposits.filter(d=>d.id!==createdId);
     return msg("此次转存会导致储蓄账户余额不足，请调整本金或日期");
