@@ -11,6 +11,7 @@ const account=id=>accounts().find(a=>a.id===id);
 const name=id=>account(id)?.name||"原支付渠道";
 function effect(t,id){
   if(!id||t.shortInternalTransferId)return 0;
+  if(t.type==="bank_wallet_debit")return t.walletAccountId===id?-round(t.amount):0;
   if(t.type==="wallet_transfer")return (t.toAccountId===id?round(t.amount):0)-(t.fromAccountId===id?round(t.amount):0);
   if(t.type==="wallet_adjustment")return t.walletAccountId===id?round(t.delta):0;
   // A variable earmark is already excluded from the free wallet balance.
@@ -48,7 +49,7 @@ function effect(t,id){
 function grossBalanceAt(id,asOf){
   const a=account(id);
   if(!a)return 0;
-  const rows=(S.tx||[]).filter(t=>!asOf||!t.date||t.date<=asOf);
+  const rows=[...(S.tx||[]),...(typeof bankWalletDebits==="function"?bankWalletDebits():[])].filter(t=>!asOf||!t.date||t.date<=asOf);
   // A verified calibration is an absolute checkpoint, not another income.
   // A same-day row appended after it remains a real subsequent movement.
   let anchor=null,anchorIndex=-1;
@@ -405,7 +406,7 @@ function saveAccount(){
     a.name=title;
     S.tx.push({id:"wa"+Date.now(),date:td(),type:"wallet_adjustment",
       walletAccountId:id,delta,targetBalance:target,walletBalanceBasis:"available",walletGrossCheckpoint:round(target+reservedAt(id,td())),
-      walletSameDayEffects:(S.tx||[]).filter(t=>t.id&&t.date===td()&&t.type!=="wallet_adjustment")
+      walletSameDayEffects:[...(S.tx||[]),...(typeof bankWalletDebits==="function"?bankWalletDebits():[])].filter(t=>t.id&&t.date===td()&&t.type!=="wallet_adjustment")
         .map(t=>({id:t.id,amount:effect(t,id)})),note:$("wallet_accountNote").value.trim()});
   }else S.paymentAccounts.push({id:"wallet_"+Date.now(),name:title,openingBalance:target});
   save();closeSheet("walletAccountSheet");scheduleRender();msg("渠道余额已更新");
