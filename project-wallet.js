@@ -202,7 +202,7 @@ removeTx=function(id){
   if(wasIncome&&!S.tx.some(t=>t.id===id)){
     const oldCount=S.tx.length;
     S.tx=S.tx.filter(t=>!(t.isIncomeHolding&&t.sourceIncomeId===id));
-    if(S.tx.length!==oldCount){save();render();}
+    if(S.tx.length!==oldCount){save();scheduleRender();}
   }
 };
 window.projectIncomeHoldingFields=incomeHoldingFields;

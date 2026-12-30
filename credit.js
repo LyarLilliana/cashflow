@@ -196,9 +196,9 @@ el("creditAccountSheetSubmit").onclick=()=>{
    amount:round(el("creditOpening").value),
    creditDueDate:el("creditOpeningDue").value||dueDate(a,td()),note:"期初已有债务"});
  }
- save();close("creditAccountSheet");render();msg("信用账户已保存");
+ save();close("creditAccountSheet");scheduleRender();msg("信用账户已保存");
 };
-el("creditEnabled").onchange=e=>{S.settings.creditEnabled=!!e.target.checked;save();render();msg(S.settings.creditEnabled?"信用与还款已开启":"信用支付入口已关闭，待还债务继续保留")};
+el("creditEnabled").onchange=e=>{S.settings.creditEnabled=!!e.target.checked;save();scheduleRender();msg(S.settings.creditEnabled?"信用与还款已开启":"信用支付入口已关闭，待还债务继续保留")};
 el("creditManage").onclick=()=>activateMainTab("plan",{scrollTop:true});
 function row(id){return ledger().find(x=>x.id===id)}
 function openRepay(id){
@@ -223,7 +223,7 @@ el("creditRepaySheetSubmit").onclick=()=>{
  S.tx.push({id:uid(),date,type:"credit_repayment",cycleIncomeId:cycleIncomeIdForDate(date),amount,fee,
   creditChargeId:r.id,creditAccountId:r.t.creditAccountId,creditMode:r.mode,
   creditReservedUsed:reserved,creditSource:source,walletAccountId:Wallets.selected("creditRepay"),note:"信用还款本金"});
- save();close("creditRepaySheet");render();msg("还款成功记录，本金只核销债务");
+ save();close("creditRepaySheet");scheduleRender();msg("还款成功记录，本金只核销债务");
 };
 function openFund(id){
  const r=row(id);if(!r||r.mode!=="future"||r.gap<=.005)return;
@@ -239,7 +239,7 @@ el("creditFundSheetSubmit").onclick=()=>{
  if(amount>available+.005)return msg("可用资金为 "+M(available));
  S.tx.push({id:uid(),date:td(),type:"credit_fund",cycleIncomeId:cycleIncomeIdForDate(td()),amount,creditChargeId:r.id,
   creditAccountId:r.t.creditAccountId,creditSource:source});
- save();close("creditFundSheet");render();msg("还款资金已预留");
+ save();close("creditFundSheet");scheduleRender();msg("还款资金已预留");
 };
 el("creditAddLoan").onclick=()=>{
  const accounts=S.creditAccounts.filter(a=>a.active);
@@ -257,7 +257,7 @@ el("creditLoanSheetSubmit").onclick=()=>{
  const owed=sm(ledger(),r=>r.t.creditAccountId===a.id?r.remaining:0);
  if(a.limit>0&&owed+amount>a.limit+.005)return msg("借款超过信用额度");
  S.tx.push({id:uid(),date,type:"credit_loan",cycleIncomeId:cycleIncomeIdForDate(date),amount,creditAccountId:a.id,creditDueDate:due,walletAccountId:Wallets.selected("creditLoan"),note:"现金借款到账"});
- save();close("creditLoanSheet");render();msg("借款到账与待还债务已登记");
+ save();close("creditLoanSheet");scheduleRender();msg("借款到账与待还债务已登记");
 };
 function creditSpendUI(){
  const accounts=S.creditAccounts.filter(a=>a.active);

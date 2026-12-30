@@ -665,7 +665,7 @@ function render(){
 
 }
 function renderAll(){
- if(typeof window.render==="function")window.render();
+ if(typeof scheduleRender==="function")scheduleRender();else if(typeof window.render==="function")window.render();
  else render();
 }
 function deleteEntry(aaId){

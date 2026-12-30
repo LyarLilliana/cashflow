@@ -334,7 +334,7 @@ saveTxEdit.onclick=function(e){
   const result=originalSaveTx.call(this,e);
   if(!allTransfersCovered()){
     S=JSON.parse(snapshot);
-    save();render();
+    save();scheduleRender();
     msg("修改影响了已登记的专项调拨，请先调整关联调拨记录");
   }
   return result;
@@ -345,7 +345,7 @@ saveProjectEdit.onclick=function(e){
   const result=originalSaveProject.call(this,e);
   if(!allTransfersCovered()){
     S=JSON.parse(snapshot);
-    save();render();
+    save();scheduleRender();
     msg("修改初始资金会影响既有专项调拨，原设置已恢复");
   }
   return result;

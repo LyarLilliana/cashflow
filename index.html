@@ -14,7 +14,7 @@
 /* Startup failures must display a visible, local-only diagnostic instead of a blank PWA. */
 (function(){
   let shown=false;
-  const build="10-211";
+  const build="10-212";
   window.safeSpendBuild=build;
   window.safeSpendInitializing=true;
   // Register before accounting bootstrap so a startup error cannot block updates.
@@ -3749,7 +3749,7 @@ button,[role="button"],summary{touch-action:manipulation}
 </div></div>
 <div class="toast" id="toast"></div>
 
-<script src="./wallet-accounts.js?v=10-211"></script>
+<script src="./wallet-accounts.js?v=10-212"></script>
 <script>
 const KEY="safespend_cashflow_v73";
 const OLD_KEYS=["safespend_cashflow_v72","safespend_cashflow_v71","safespend_cashflow_v70","safespend_cashflow_v69","safespend_cashflow_v68","safespend_cashflow_v67","safespend_cashflow_v66","safespend_cashflow_v65","safespend_cashflow_v64","safespend_cashflow_v63","safespend_cashflow_v62","safespend_cashflow_v61","safespend_cashflow_v60","safespend_cashflow_v59","safespend_cashflow_v58","safespend_cashflow_v57","safespend_cashflow_v56","safespend_cashflow_v55","safespend_cashflow_v54","safespend_cashflow_v53","safespend_cashflow_v52","safespend_cashflow_v51","safespend_cashflow_v50","safespend_cashflow_v49","safespend_cashflow_v48","safespend_cashflow_v47","safespend_cashflow_v46","safespend_cashflow_v45","safespend_cashflow_v44","safespend_cashflow_v43","safespend_cashflow_v42","safespend_cashflow_v41","safespend_cashflow_v40","safespend_cashflow_v39","safespend_cashflow_v38","safespend_cashflow_v37","safespend_cashflow_v36","safespend_cashflow_v35","safespend_cashflow_v34","safespend_cashflow_v33","safespend_cashflow_v32","safespend_cashflow_v31","safespend_cashflow_v30","safespend_cashflow_v29","safespend_cashflow_v28","safespend_cashflow_v27","safespend_cashflow_v26","safespend_cashflow_v25","safespend_cashflow_v24","safespend_cashflow_v23","safespend_cashflow_v22","safespend_cashflow_v21","safespend_cashflow_v20","safespend_cashflow_v19","safespend_cashflow_v18","safespend_cashflow_v17","safespend_cashflow_v16","safespend_cashflow_v15","safespend_cashflow_v14","safespend_cashflow_v13","safespend_cashflow_v12","safespend_cashflow_v11","safespend_cashflow_v10","safespend_cashflow_v9","safespend_cashflow_v8","safespend_cashflow_v7","safespend_cashflow_v6","safespend_cashflow_v5","safespend_cashflow_v4","safespend_cashflow_v3","laiya_cashflow_pwa_v2"];
@@ -4183,7 +4183,7 @@ function setLightPlanStatus(id,status){
   x.status=status;
   x.handledAt=(status==="bought"||status==="skipped")?td():"";
   save();
-  render();
+  scheduleRender();
   msg(status==="planned"?"已标记为准备购买":status==="skipped"?"已记录决定不买":"计划已更新");
 }
 function deleteLightPlan(id){
@@ -4192,7 +4192,7 @@ function deleteLightPlan(id){
   if(!confirm(`删除计划“${x.name}”？`))return;
   S.plannedExpenses=S.plannedExpenses.filter(p=>p.id!==id);
   save();
-  render();
+  scheduleRender();
   msg("计划已删除");
 }
 function projectGap(p){return Math.max(0,N(p.budget)-projectFunded(p))}
@@ -4689,7 +4689,7 @@ function writeOffProjectBorrow(borrowId){
     borrowTxId:borrow.id,amount:Math.round(remaining*100)/100,
     note:"专项挪用剩余核销"
   });
-  save();render();
+  save();scheduleRender();
   msg(`已核销 ${M(remaining)}；原挪用明细显示“已核销”，不再计入待补回。`);
 }
 function pocketOnlyAt(date=td()){return !!S.settings.pocketOnlyFrom&&date>=S.settings.pocketOnlyFrom;}
@@ -7066,7 +7066,7 @@ function markBillHandled(bid,dueDate,walletAccountId){
 
   if(b.schedule)syncCurrentCycleBillReservation(bid);
   save();
-  render();
+  scheduleRender();
 
   const next=actionableBillCycle(bid);
   if(next){
@@ -7093,7 +7093,7 @@ function markBillNoNeed(bid,dueDate){
 
   if(b.schedule)syncCurrentCycleBillReservation(bid);
   save();
-  render();
+  scheduleRender();
 
   const next=actionableBillCycle(bid);
   if(next){
@@ -7147,7 +7147,7 @@ function archiveProject(id){
   });
 
   save();
-  render();
+  scheduleRender();
 
   if(available>0)msg(`${p.name} 已结算，剩余 ${M(available)} 已转入储蓄`);
   else msg(`${p.name} 已结算并归档`);
@@ -7177,7 +7177,7 @@ function restoreProject(id){
   });
 
   save();
-  render();
+  scheduleRender();
   msg(`${p.name} 已恢复，最近一次结算也已撤销`);
 }
 
@@ -7469,7 +7469,7 @@ function removeProjectTimelineTx(id){
         p.archivedAt="";
       }
       save();
-      render();
+      scheduleRender();
       msg("专项结算与对应归档记录已删除，专项已恢复");
       return;
     }
@@ -7488,7 +7488,7 @@ function removeProjectTimelineTx(id){
     }
 
     save();
-    render();
+    scheduleRender();
     msg("专项归档记录已删除；如有对应结余结算也已一并撤销");
     return;
   }
@@ -7496,14 +7496,14 @@ function removeProjectTimelineTx(id){
   if(t.type==="project_restore"){
     S.tx=S.tx.filter(x=>x.id!==t.id);
     save();
-    render();
+    scheduleRender();
     msg("专项恢复记录已删除，当前专项状态保持不变");
     return;
   }
 
   S.tx=S.tx.filter(x=>x.id!==id);
   save();
-  render();
+  scheduleRender();
   msg("专项记录已删除");
 }
 
@@ -7567,17 +7567,31 @@ function framePreview(root,key,work){
     work();
   }));
 }
-let scheduledRender=0;
-function scheduleRender(){
-  if(scheduledRender)return;
-  // Give the browser a paint opportunity after durable storage and sheet dismissal.
+let scheduledRender=0,scheduledRenderTimer=0;
+const afterRenderJobs=[];
+function cancelScheduledRender(){
+  if(scheduledRender)cancelAnimationFrame(scheduledRender);
+  if(scheduledRenderTimer)clearTimeout(scheduledRenderTimer);
+  scheduledRender=0;scheduledRenderTimer=0;
+}
+function scheduleRender(after){
+  if(typeof after==="function")afterRenderJobs.push(after);
+  if(scheduledRender||scheduledRenderTimer)return;
+  // Keep durable writes synchronous; combine only the derived UI refresh.
+  const run=()=>{
+    if(!scheduledRender&&!scheduledRenderTimer)return;
+    cancelScheduledRender();
+    render();
+  };
   scheduledRender=requestAnimationFrame(()=>{
-    scheduledRender=requestAnimationFrame(()=>{scheduledRender=0;render();});
+    scheduledRender=requestAnimationFrame(run);
   });
+  // iOS may suspend animation frames while a sheet or app is transitioning.
+  scheduledRenderTimer=setTimeout(run,120);
 }
 let reconciledRevision=-1,reconciledDay="";
 function render(){
-  if(scheduledRender){cancelAnimationFrame(scheduledRender);scheduledRender=0;}
+  cancelScheduledRender();
   // Recalculate historical settlements before presenting budgets and wallets.
   // Persist corrected ownership even when no new auto-settlement was added.
   const reconcile=()=>{
@@ -7624,7 +7638,12 @@ function render(){
     if(spendSheet.classList.contains("show"))refreshSpendRefs();
     if(active==="now"){Wallets.render();if(window.AA)AA.render();}
   };
-  withStartupCalculations(true,paint);
+  withStartupCalculations(true,()=>{
+    paint();
+    for(const job of afterRenderJobs.splice(0)){
+      try{job();}catch(error){console.error("Post-render feedback failed",error);}
+    }
+  });
 }
 function refreshLivingRuleEditorMeta(){
   const startDate=planLivingStartDate.value||td();
@@ -10687,7 +10706,7 @@ saveBankReminderThreshold.onclick=()=>{
   S.settings.bankDepositThreshold=amount;
   bankReminderEditing=false;
   save();
-  render();
+  scheduleRender();
   msg(amount>0?`提醒额度已保存：${M(amount)}`:"银行转存提醒已关闭");
 };
 
@@ -11853,7 +11872,7 @@ function deleteShortRecord(id,alreadyConfirmed=false){
     const original=S.tx;
     S.tx=original.filter(x=>x.shortInternalTransferId!==t.shortInternalTransferId);
     if(!pair.every(x=>shortLedgerValid(x.shortAccountId))){S.tx=original;return msg("撤销调拨将导致后续储蓄余额不足");}
-    save();render();return msg("两条关联调拨流水已同步撤销");
+    save();scheduleRender();return msg("两条关联调拨流水已同步撤销");
   }
   const checkpoints=walletFundingCheckDates(t.date||td());
   const before=walletFundingSnapshots(checkpoints);
@@ -12168,7 +12187,7 @@ function deleteLivingRateRule(startDate){
   syncLivingSettlementTotals();
   autoSettlePastLivingDays();
   save();
-  render();
+  scheduleRender();
 
   planLivingStartDate.value=td();
   planDailyLiving.value=livingRateForDate(td());
@@ -12207,14 +12226,14 @@ saveBasePlan.onclick=()=>{
   autoSettlePastLivingDays();
 
   save();
-  render();
+  scheduleRender();
   msg(`${startDate} 起基础生活标准已设为 ${M(amount)}/天`);
 };
 
 saveMonthlyGoal.onclick=()=>{
   S.settings.monthlyGoal=Math.max(0,N(planMonthlyGoal.value));
   save();
-  render();
+  scheduleRender();
   msg(S.settings.monthlyGoal>0
     ?`月度储蓄目标已设为 ${M(S.settings.monthlyGoal)}`
     :"月度储蓄目标已清空");
@@ -12423,7 +12442,7 @@ saveLightPlan.onclick=()=>{
 
   resetLightPlanForm();
   save();
-  render();
+  scheduleRender();
   msg(id?"计划已修改；待处理事项已同步到“现在”":"已加入计划，可在“现在 → 近期必须处理”中处理");
 };
 cancelLightPlanEdit.onclick=resetLightPlanForm;
@@ -12513,7 +12532,7 @@ function deleteProjectPlannedExpense(projectId,plannedId){
 
   p.plannedExpenses=(p.plannedExpenses||[]).filter(x=>x.id!==plannedId);
   save();
-  render();
+  scheduleRender();
   msg("支出规划已删除");
 }
 
@@ -12943,7 +12962,7 @@ markIncomePending.onclick=()=>{
   save();
   closeSheet("incomeSheet");
   msg("已记录这笔收入暂未到账");
-  requestAnimationFrame(()=>requestAnimationFrame(()=>render()));
+  scheduleRender();
 };
 
 let incomeSaveToken=0;
@@ -13058,10 +13077,8 @@ function saveIncomeNow(token){
   msg(pending
     ?"已把暂未到账记录更新为实际到账"
     :(safe<=0?"已记录；零花钱为 0 或负数，已标红":"收入已分配"));
-  requestAnimationFrame(()=>requestAnimationFrame(()=>{
-    try{render();}
-    finally{if(token===incomeSaveToken)resetIncomeSaveButton();}
-  }));
+  if(token===incomeSaveToken)resetIncomeSaveButton();
+  scheduleRender();
 }
 
 
@@ -13440,8 +13457,11 @@ saveLivingSettlement.onclick=()=>{
   }
 
   save();
-  render();
-
+  closeSheet("livingSheet");
+  msg(existing?"今日基础生活结算已更新":"今日基础生活已结清");
+  const revision=ledgerRevision;
+  scheduleRender(()=>{
+  if(revision!==ledgerRevision)return;
   const settled=livingSettlementForDate(td());
   const effect=accounting().effects[settled?.id]||{};
   const repaid=Math.max(0,N(effect.pocketSavingRepaid));
@@ -13452,8 +13472,7 @@ saveLivingSettlement.onclick=()=>{
   else if(release<0)msg(`今日基础生活多花 ${M(Math.abs(release))}`);
   else msg(existing?"今日基础生活结算已更新":"今日基础生活已结清");
 
-  // Completion closes the sheet; reopening it looked like an unresponsive button.
-  closeSheet("livingSheet");
+  });
 };
 
 function pastLivingSettlementRows(){
@@ -13777,12 +13796,14 @@ function walletFundingCheckDates(fromDate){
   });
   return [...dates].sort();
 }
-function walletFundingSnapshots(dates){
+function walletFundingSnapshots(dates,walletIds=[]){
   // Each dated replay shares its internal calculations but is released before
   // the next date; do not retain a full ledger result for every historical day.
   return dates.map(date=>freshCalculationPass(true,()=>{
     const a=accounting(date);
-    return {date,saving:N(a.saving),pocket:N(a.raw.safe),uncovered:N(a.uncovered)};
+    const result={date,saving:N(a.saving),pocket:N(a.raw.safe),uncovered:N(a.uncovered)};
+    if(walletIds.length)result.wallets=Object.fromEntries(walletIds.map(id=>[id,Wallets.balanceAt(id,date)]));
+    return result;
   }));
 }
 function walletFundingRemainsCovered(before,after){
@@ -15276,10 +15297,8 @@ saveTxEdit.onclick=()=>{
   const editDate=document.getElementById("editIncomeDate")?.value||t.date||td();
   const incomeAuditStart=editDate<t.date?editDate:(t.date||td());
   const incomeAuditDays=incomeOriginal?walletFundingCheckDates(incomeAuditStart):[];
-  const incomeFundingBefore=incomeOriginal?walletFundingSnapshots(incomeAuditDays):[];
-  const incomeWalletsBefore=incomeOriginal?(S.paymentAccounts||[]).map(a=>({
-    id:a.id,amounts:incomeAuditDays.map(date=>Wallets.balanceAt(a.id,date))
-  })):[];
+  const incomeAuditWalletIds=incomeOriginal?(S.paymentAccounts||[]).map(a=>a.id):[];
+  const incomeFundingBefore=incomeOriginal?walletFundingSnapshots(incomeAuditDays,incomeAuditWalletIds):[];
   const restoreIncome=()=>{
     if(!incomeOriginal)return;
     S.tx=incomeOriginalTransactions;
@@ -15664,10 +15683,11 @@ saveTxEdit.onclick=()=>{
     }
     const affected=new Set([incomeOriginal.alloc?.savingShortAccountId,t.alloc?.savingShortAccountId]);
     const validShort=[...affected].filter(Boolean).every(id=>shortLedgerValid(id));
-    const validFunding=walletFundingRemainsCovered(incomeFundingBefore,walletFundingSnapshots(incomeAuditDays));
-    const validPhysical=incomeWalletsBefore.every(wallet=>
-      incomeAuditDays.every((date,i)=>
-        Wallets.balanceAt(wallet.id,date)>=Math.min(0,wallet.amounts[i])-0.005
+    const incomeFundingAfter=walletFundingSnapshots(incomeAuditDays,incomeAuditWalletIds);
+    const validFunding=walletFundingRemainsCovered(incomeFundingBefore,incomeFundingAfter);
+    const validPhysical=incomeAuditWalletIds.every(id=>
+      incomeFundingAfter.every((row,i)=>
+        row.wallets[id]>=Math.min(0,incomeFundingBefore[i].wallets[id])-0.005
       )
     );
     if(!validShort||!validFunding||!validPhysical){
@@ -15931,13 +15951,9 @@ function finishSpendSave(message,detail){
   closeSheet("spendSheet");
   msg(message);
   const revision=ledgerRevision,token=spendSaveToken;
-  requestAnimationFrame(()=>requestAnimationFrame(()=>{
-    const showDetail=revision===ledgerRevision&&token===spendSaveToken;
-    readView(()=>{
-      render();
-      if(showDetail&&detail)detail();
-    });
-  }));
+  scheduleRender(()=>{
+    if(revision===ledgerRevision&&token===spendSaveToken&&detail)detail();
+  });
 }
 saveSpend.onclick=()=>runSpendSave(saveSpendNow);
 function saveSpendNow(){
@@ -16175,7 +16191,7 @@ function removeTx(id){
   if(target.type==="income")applyIncomeOrdinaryWalletAllocation(target,true);
   if(target.type==="expense")applySavingExpenseWalletAllocation(target,true);
   save();
-  render();
+  scheduleRender();
 
   if(target.type==="income"){
     msg("收入记录已删除；基础生活覆盖和固定账单预留已重新计算");
@@ -16619,11 +16635,11 @@ if(startupStorageError)throw startupStorageError;
 // All extensions register their hooks before the first full render.
 activateMainTab("now");
 </script>
-<script src="./credit.js?v=10-195"></script>
-<script src="./project-transfer.js?v=10-211"></script>
-<script src="./project-wallet.js?v=10-154"></script>
+<script src="./credit.js?v=10-212"></script>
+<script src="./project-transfer.js?v=10-212"></script>
+<script src="./project-wallet.js?v=10-212"></script>
 <script src="./project-savings.js?v=10-211"></script>
-<script src="./aa.js"></script>
+<script src="./aa.js?v=10-212"></script>
 <script>
 // Paint the shell first. Reconcile and paint the current ledger on the next turn.
 (function(){

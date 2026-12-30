@@ -580,7 +580,7 @@ function txHtml(t){
     '</div><div class="meta">'+clean(t.date)+' · 校准后 '+money(t.targetBalance)+(t.note?" · "+clean(t.note):"")+'</div></div><div class="txRight"><div class="txAmount txMuted">'+(t.delta>=0?"+":"−")+money(Math.abs(t.delta))+'</div></div></div></div>';
   return "";
 }
-function renderAll(){if(typeof window.render==="function")window.render();else render();}
+function renderAll(){if(typeof scheduleRender==="function")scheduleRender();else if(typeof window.render==="function")window.render();else render();}
 mount();
 window.Wallets={defaults,account,balance,balanceAt,selected,selectOptions,field,refreshSelectors,render,injectEditor,editSelected,inlineTag,txHtml,openBillPayment};
 })();
