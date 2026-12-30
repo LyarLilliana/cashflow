@@ -374,12 +374,34 @@ removeTx=function(id){
     finally{S.tx=original;invalidateCalculationScope();}
     if(!valid)return msg("转入的短期储蓄已被使用，请先处理后续流水");
   }
-  if(S.tx.some(x=>x.type==="project_transfer")){
+  // Compare only remaining transfers on or after this transaction's date.
+  // A pre-existing shortfall in unrelated history must not lock all deletions.
+  if(t&&S.tx.some(x=>x.type==="project_transfer"&&x.id!==id&&x.date>=t.date)){
     const previous=S.tx;
-    S.tx=previous.filter(x=>x.id!==id);
-    const valid=allTransfersCovered();
-    S.tx=previous;
-    if(!valid)return msg("这笔记录关联后续专项调拨，请先调整后续调拨资金");
+    const removed=new Set([id]);
+    if(t.type==="income"){
+      previous.filter(x=>x.isIncomeHolding&&x.sourceIncomeId===id).forEach(x=>removed.add(x.id));
+    }
+    if(t.type==="living_batch"){
+      const payment=livingLinkedPayment(t);
+      if(payment)removed.add(payment.id);
+    }
+    const remaining=previous.filter(x=>!removed.has(x.id));
+    const transfers=remaining.filter(x=>x.type==="project_transfer"&&x.date>=t.date);
+    const snapshot=()=>freshCalculationPass(true,()=>accounting(td()).effects||{});
+    const before=snapshot();
+    let valid=false;
+    try{
+      S.tx=remaining;
+      invalidateCalculationScope();
+      const after=snapshot();
+      valid=transfers.every(x=>
+        N(after[x.id]?.projectTransferShortfall)<=N(before[x.id]?.projectTransferShortfall)+.005);
+    }finally{
+      S.tx=previous;
+      invalidateCalculationScope();
+    }
+    if(!valid)return msg("删除会增加后续独立专项调拨的资金缺口，请先调整该调拨");
   }
   return originalRemove(id);
 };
